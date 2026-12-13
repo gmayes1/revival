@@ -1,7 +1,7 @@
 import Accelerate
 import Foundation
 
-struct BassSettings: Sendable {
+package struct BassSettings: Sendable {
     var humpLow = 130.0
     var humpHigh = 260.0
     var referenceLow = 300.0
@@ -21,7 +21,7 @@ struct BassSettings: Sendable {
     static let neutral = BassSettings(humpAllowanceDB: 1000, liftDB: 0, highpass: 0)
 }
 
-struct BassReport: Sendable {
+package struct BassReport: Sendable {
     let meanCutDB: Double
     let maxCutDB: Double
     let framesCut: Double
@@ -35,7 +35,7 @@ private func band(_ bins: Int, binHz: Double, low: Double, high: Double, edge: D
     }
 }
 
-func tightenBass(_ channels: [[Float]], rate: Double, settings s: BassSettings) -> (channels: [[Float]], report: BassReport) {
+package func tightenBass(_ channels: [[Float]], rate: Double, settings s: BassSettings) -> (channels: [[Float]], report: BassReport) {
     let stft = STFT(log2n: s.log2n, hopDivisor: s.hopDivisor)
     let half = stft.half
     let binHz = stft.binHz(rate: rate)
@@ -94,4 +94,8 @@ func runBass(args: [String]) throws {
     audio.channels = channels
     try writeAudio(audio, to: URL(fileURLWithPath: args[1]))
     print(String(format: "hump cut: mean %.1f dB, max %.1f dB, active %.0f%% of frames", report.meanCutDB, report.maxCutDB, report.framesCut * 100))
+}
+
+extension BassSettings {
+    package static let standard = BassSettings()
 }

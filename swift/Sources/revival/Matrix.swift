@@ -96,7 +96,7 @@ func stretch(_ e: [Float], ratio: Double) -> [Float] {
     }
 }
 
-func locate(ref: [Float], src: [Float], rate: Double, ratioRange: ClosedRange<Double> = 0.985...1.015) -> (offset: Double, ratio: Double, score: Float) {
+package func locate(ref: [Float], src: [Float], rate: Double, ratioRange: ClosedRange<Double> = 0.985...1.015) -> (offset: Double, ratio: Double, score: Float) {
     let referenceEnvelope = onsetEnvelope(ref, rate: rate), sourceEnvelope = onsetEnvelope(src, rate: rate)
     func scan(_ ratios: some Sequence<Double>) -> (offset: Double, ratio: Double, score: Float) {
         var best = (offset: 0.0, ratio: 1.0, score: -Float.infinity)
@@ -244,10 +244,16 @@ func validityMask(times: [Int], valid: [Bool], count: Int) -> [Bool] {
     return mask
 }
 
-struct Channel {
+package struct Channel {
     let tape: Int
     let samples: [Float]
     let mask: [Bool]
+
+    package init(tape: Int, samples: [Float], mask: [Bool]) {
+        self.tape = tape
+        self.samples = samples
+        self.mask = mask
+    }
 }
 
 private struct CrossSpectra {
@@ -304,7 +310,7 @@ private func median(_ columns: [[Float]]) -> [Float] {
     return sorted[sorted.count / 2]
 }
 
-func coherentCombine(channels: [Channel], refIndex: Int, rate: Double, tau: Double, floorDB: Float) -> (direct: [Float], residual: [[Float]], snr: [Float]) {
+package func coherentCombine(channels: [Channel], refIndex: Int, rate: Double, tau: Double, floorDB: Float) -> (direct: [Float], residual: [[Float]], snr: [Float]) {
     let fft = ComplexFFT(log2n: 12)
     let n = fft.count, hop = n / 4, half = n / 2, bins = half + 1
     let count = channels[0].samples.count

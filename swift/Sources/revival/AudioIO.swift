@@ -1,9 +1,14 @@
 import AVFoundation
 import Accelerate
 
-struct Audio {
-    var channels: [[Float]]
-    let rate: Double
+package struct Audio {
+    package var channels: [[Float]]
+    package let rate: Double
+
+    package init(channels: [[Float]], rate: Double) {
+        self.channels = channels
+        self.rate = rate
+    }
 
     var frameCount: Int { channels.first?.count ?? 0 }
 

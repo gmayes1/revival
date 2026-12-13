@@ -3,7 +3,7 @@ import Accelerate
 import MusicUnderstanding
 import Synchronization
 
-struct Loudness {
+package struct Loudness {
     let integrated: Double
     let samplePeak: Double
     let truePeak: Double
@@ -14,7 +14,7 @@ struct Loudness {
     }
 }
 
-func truePeak(_ channels: [[Float]], taps: Int = 49, factor: Int = 4) -> Double {
+package func truePeak(_ channels: [[Float]], taps: Int = 49, factor: Int = 4) -> Double {
     var phases = [[Float]](repeating: [], count: factor)
     for j in 0..<taps {
         let x: Double = (Double(j) - Double(taps - 1) / 2) * Double.pi / Double(factor)
@@ -79,7 +79,7 @@ func readOnlyChunks(_ audio: Audio, frames: Int = 1 << 18) throws -> [AVReadOnly
     }
 }
 
-func measureLoudness(_ audio: Audio) async throws -> Loudness {
+package func measureLoudness(_ audio: Audio) async throws -> Loudness {
     let chunks = try readOnlyChunks(audio)
     let cursor = ChunkCursor()
     let provider = AsyncStream<AVReadOnlyAudioPCMBuffer> {

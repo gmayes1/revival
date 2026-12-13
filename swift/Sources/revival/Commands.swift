@@ -25,7 +25,7 @@ func number(_ args: [String], _ index: Int, default fallback: Double) throws(Com
     index < args.count ? try number(args[index]) : fallback
 }
 
-func printError(_ text: String) {
+package func printError(_ text: String) {
     FileHandle.standardError.write(Data((text + "\n").utf8))
 }
 
@@ -40,7 +40,7 @@ let commandSummary = """
     revival master <in> <out.flac|out.wav> [targetLUFS] [truePeakDBTP]
     """
 
-func runCommand(_ args: [String]) async throws {
+package func runCommand(_ args: [String]) async throws {
     guard let name = args.first else { throw CommandError.usage(commandSummary) }
     let rest = Array(args.dropFirst())
     switch name {

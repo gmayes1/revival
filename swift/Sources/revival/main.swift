@@ -1,4 +1,5 @@
 import Foundation
+import revival
 
 do {
     try await runCommand(Array(CommandLine.arguments.dropFirst()))
