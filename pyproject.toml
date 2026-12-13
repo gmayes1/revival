@@ -12,6 +12,7 @@ dependencies = [
     "audioread>=3.1.0",
     "librosa>=1.0.1",
     "numpy>=2.5.5",
+    "omegaconf>=2.4.0",
     "pyloudnorm>=0.2.0",
     "scipy>=1.18.1",
     "soundfile>=0.14.0",

@@ -1,0 +1,10 @@
+{"stems":[
+ {"file":"vocals.wav","gain":8,"eq":[{"type":"highpass","f":120},{"type":"parametric","f":2800,"g":5,"bw":1.2},{"type":"parametric","f":250,"g":-4,"bw":1}]},
+ {"file":"ft_drums.wav","gain":10,"eq":[{"type":"parametric","f":4000,"g":6,"bw":1.5}]},
+ {"file":"ft_other.wav","gain":0,"eq":[{"type":"parametric","f":190,"g":-9,"bw":0.9},{"type":"parametric","f":1600,"g":3,"bw":1.5}]},
+ {"file":"ft_residual.wav","gain":0},
+ {"file":"ft_bass.wav","gain":0},
+ {"file":"crowd.wav","gain":-40}
+],
+"master":[{"type":"highpass","f":32},{"type":"parametric","f":85,"g":3,"bw":1},{"type":"highshelf","f":4200,"g":10}],
+"limiter":true,"out":"mix_boldest.wav"}
