@@ -9,6 +9,6 @@ cd $D
 sed -e 's/"limiter":true/"limiter":false/' -e 's/"out":"mix_bold.wav"/"out":"raw_bold.wav"/' $R/mixes/bold.json > raw_bold.json
 $B mix raw_bold.json
 $B bass raw_bold.wav raw_bold_bass.wav
-$B master raw_bold.wav $OUT/gd1970-06-24_darkstar-medley_bold.flac
-$B master raw_bold_bass.wav $OUT/gd1970-06-24_darkstar-medley_bold-bass.flac
+$B master raw_bold_bass.wav $OUT/gd1970-06-24_darkstar-medley.flac
+afconvert -f m4af -d aac -b 80000 $OUT/gd1970-06-24_darkstar-medley.flac $OUT/gd1970-06-24_darkstar-medley_phone.m4a
 ls -la $OUT
