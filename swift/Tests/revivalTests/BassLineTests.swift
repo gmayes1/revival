@@ -1,6 +1,7 @@
 import Accelerate
 import Foundation
 import Testing
+
 @testable import revival
 
 struct BassLineTests {
@@ -25,7 +26,9 @@ struct BassLineTests {
     func scene() -> (bass: [Float], mix: [Float]) {
         let count = Int(rate * noteSeconds * Double(notes.count))
         let perNote = Int(rate * noteSeconds)
-        let bass = harmonicTone({ notes[min(notes.count - 1, $0 / perNote)] }, amplitudes: [0.05, 0.15, 0.1, 0.07, 0.05, 0.03], count: count)
+        let bass = harmonicTone(
+            { notes[min(notes.count - 1, $0 / perNote)] }, amplitudes: [0.05, 0.15, 0.1, 0.07, 0.05, 0.03], count: count
+        )
         var mix = bass
         for chord in [146.83, 196.0, 246.94] {
             mix = vDSP.add(mix, harmonicTone({ _ in chord }, amplitudes: [0.12, 0.06, 0.04, 0.02], count: count))
@@ -38,7 +41,8 @@ struct BassLineTests {
     @Test func `tracks a bass line under louder chords`() {
         let (_, mix) = scene()
         let line = trackBassLine(mix, rate: rate)
-        var hits = 0, checked = 0
+        var hits = 0
+        var checked = 0
         for (t, hz) in line.hz.enumerated() {
             let time = line.firstFrameSeconds + Double(t) * line.hopSeconds
             let index = Int(time / noteSeconds)

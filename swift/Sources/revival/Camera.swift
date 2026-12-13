@@ -49,8 +49,10 @@ let flightPath: [CameraKey] = [
 ]
 
 private func hermite<V: SIMD>(_ p0: V, _ p1: V, _ m0: V, _ m1: V, _ u: V.Scalar) -> V where V.Scalar: FloatingPoint {
-    let u2 = u * u, u3 = u2 * u
-    let two: V.Scalar = 2, three: V.Scalar = 3
+    let u2 = u * u
+    let u3 = u2 * u
+    let two: V.Scalar = 2
+    let three: V.Scalar = 3
     let h00 = two * u3 - three * u2 + 1
     let h10 = u3 - two * u2 + u
     let h01 = three * u2 - two * u3
@@ -61,12 +63,16 @@ private func hermite<V: SIMD>(_ p0: V, _ p1: V, _ m0: V, _ m1: V, _ u: V.Scalar)
 func camera(at time: Float, path: [CameraKey] = flightPath) -> CameraState {
     let t = min(max(time, path.first!.time), path.last!.time)
     let i = min(path.lastIndex { $0.time <= t } ?? 0, path.count - 2)
-    let a = path[i], b = path[i + 1]
-    let before = path[max(i - 1, 0)], after = path[min(i + 2, path.count - 1)]
+    let a = path[i]
+    let b = path[i + 1]
+    let before = path[max(i - 1, 0)]
+    let after = path[min(i + 2, path.count - 1)]
     let span = b.time - a.time
     let u = (t - a.time) / span
     func vector(_ key: CameraKey) -> SIMD8<Float> {
-        SIMD8(key.state.eye.x, key.state.eye.y, key.state.eye.z, key.state.target.x, key.state.target.y, key.state.target.z, key.state.fov, key.state.roll)
+        SIMD8(
+            key.state.eye.x, key.state.eye.y, key.state.eye.z, key.state.target.x, key.state.target.y,
+            key.state.target.z, key.state.fov, key.state.roll)
     }
     func tangent(_ previous: CameraKey, _ next: CameraKey) -> SIMD8<Float> {
         let dt = next.time - previous.time
@@ -74,14 +80,16 @@ func camera(at time: Float, path: [CameraKey] = flightPath) -> CameraState {
     }
     let v = hermite(vector(a), vector(b), tangent(before, b), tangent(a, after), u)
     let decay = exp(simd_mix(log(a.state.pastDecay), log(b.state.pastDecay), u * u * (3 - 2 * u)))
-    return CameraState(eye: SIMD3(v[0], v[1], v[2]), target: SIMD3(v[3], v[4], v[5]), fov: v[6], pastDecay: decay, roll: v[7])
+    return CameraState(
+        eye: SIMD3(v[0], v[1], v[2]), target: SIMD3(v[3], v[4], v[5]), fov: v[6], pastDecay: decay, roll: v[7])
 }
 
 func retimed(_ path: [CameraKey], anchors: [(Double, Double)]) -> [CameraKey] {
     func map(_ t: Float) -> Float {
         let x = Double(t)
         guard let i = anchors.indices.dropLast().last(where: { anchors[$0].0 <= x }) else { return t }
-        let (a0, b0) = anchors[i], (a1, b1) = anchors[i + 1]
+        let (a0, b0) = anchors[i]
+        let (a1, b1) = anchors[i + 1]
         return Float(b0 + (min(x, a1) - a0) / (a1 - a0) * (b1 - b0) + max(0, x - a1))
     }
     return path.map { CameraKey(map($0.time), state: $0.state) }
@@ -115,7 +123,8 @@ func keepingPlayheadInView(_ path: [CameraKey], least: Float = 0.6) -> [CameraKe
     var t = keys.first!.time
     while t < keys.last!.time, inserted < 40 {
         if playheadVisibility(camera(at: t, path: keys)) < least / 2,
-           !keys.contains(where: { abs($0.time - t) < 0.75 }) {
+            !keys.contains(where: { abs($0.time - t) < 0.75 })
+        {
             let index = keys.firstIndex { $0.time > t }!
             keys.insert(pushed(CameraKey(t, state: camera(at: t, path: keys))), at: index)
             inserted += 1

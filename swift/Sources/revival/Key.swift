@@ -11,10 +11,12 @@ func pitchClass(hz: Double) -> Int {
 
 func chroma(_ audio: Audio, start: Double, duration: Double, lowHz: Double = 60, highHz: Double = 2500) -> [Double] {
     let stft = STFT(log2n: 14, hopDivisor: 4)
-    let from = Int(start * audio.rate), count = min(audio.frameCount - from, Int(duration * audio.rate))
+    let from = Int(start * audio.rate)
+    let count = min(audio.frameCount - from, Int(duration * audio.rate))
     let mono = Array(audio.mono[from..<(from + count)])
     let binHz = stft.binHz(rate: audio.rate)
-    let lo = Int(lowHz / binHz), hi = Int(highHz / binHz)
+    let lo = Int(lowHz / binHz)
+    let hi = Int(highHz / binHz)
     let classes = (0...hi).map { $0 < lo ? -1 : pitchClass(hz: Double($0) * binHz) }
     var sums = [Double](repeating: 0, count: 12)
     stft.analyze([mono]) { _, spectra in
@@ -38,14 +40,22 @@ func bassHistogram(_ url: URL, from start: Double, to end: Double) throws -> [Do
 }
 
 func runKey(args: [String]) async throws {
-    guard args.count >= 3 else { throw CommandError.usage("revival key <audio> <harmonicStem> <stemOffsetSeconds> [bassTrack.csv bassOffsetSeconds]") }
+    guard args.count >= 3 else {
+        throw CommandError.usage(
+            "revival key <audio> <harmonicStem> <stemOffsetSeconds> [bassTrack.csv bassOffsetSeconds]")
+    }
     let url = URL(fileURLWithPath: args[0])
     let session = try await MusicUnderstandingSession(asset: AVURLAsset(url: url))
     let result = try await session.analyze(for: [.key, .rhythm, .structure])
     for range in result.key?.ranges ?? [] {
-        print(String(format: "key %.2f–%.2f s: %@ %@", range.range.start.seconds, range.range.end.seconds, range.value.tonic.rawValue, range.value.mode.rawValue))
+        print(
+            String(
+                format: "key %.2f–%.2f s: %@ %@", range.range.start.seconds, range.range.end.seconds,
+                range.value.tonic.rawValue, range.value.mode.rawValue))
     }
-    func list(_ ranges: [CMTimeRange]) -> String { ranges.map { String(format: "%.2f", $0.start.seconds) }.joined(separator: " ") }
+    func list(_ ranges: [CMTimeRange]) -> String {
+        ranges.map { String(format: "%.2f", $0.start.seconds) }.joined(separator: " ")
+    }
     if let structure = result.structure {
         print("sections: " + list(structure.sections))
         print("segments: " + list(structure.segments))
@@ -58,10 +68,14 @@ func runKey(args: [String]) async throws {
     let duration = try await asset.load(.duration).seconds
     let stem = try readAudio(URL(fileURLWithPath: args[1]))
     let profile = chroma(stem, start: try number(args[2]), duration: duration)
-    print("chroma (per mille): " + (0..<12).map { "\(pitchNames[$0]) \(Int((profile[$0] * 1000).rounded()))" }.joined(separator: " "))
+    print(
+        "chroma (per mille): "
+            + (0..<12).map { "\(pitchNames[$0]) \(Int((profile[$0] * 1000).rounded()))" }.joined(separator: " "))
     if args.count >= 5 {
         let offset = try number(args[4])
         let bass = try bassHistogram(URL(fileURLWithPath: args[3]), from: offset, to: offset + duration)
-        print("bass (per mille): " + (0..<12).map { "\(pitchNames[$0]) \(Int((bass[$0] * 1000).rounded()))" }.joined(separator: " "))
+        print(
+            "bass (per mille): "
+                + (0..<12).map { "\(pitchNames[$0]) \(Int((bass[$0] * 1000).rounded()))" }.joined(separator: " "))
     }
 }

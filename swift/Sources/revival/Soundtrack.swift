@@ -12,7 +12,9 @@ struct SoundtrackReport {
 
 func alignmentLag(_ reference: [Float], _ candidate: [Float], rate: Double, maxLag: Int = 400) -> Int {
     let window = Int(4 * rate)
-    let starts = [0.15, 0.5, 0.85].map { Int(Double(min(reference.count, candidate.count) - window - 2 * maxLag) * $0) + maxLag }
+    let starts = [0.15, 0.5, 0.85].map {
+        Int(Double(min(reference.count, candidate.count) - window - 2 * maxLag) * $0) + maxLag
+    }
     var best = (lag: 0, score: -Float.infinity)
     for lag in -maxLag...maxLag {
         var score: Float = 0
@@ -26,12 +28,16 @@ func alignmentLag(_ reference: [Float], _ candidate: [Float], rate: Double, maxL
     return best.lag
 }
 
-func buildSoundtrack(restoredURL: URL, tapeURL: URL, startSeconds: Double, seconds: Double, wave: RestorationWave, output: URL) async throws -> SoundtrackReport {
+func buildSoundtrack(
+    restoredURL: URL, tapeURL: URL, startSeconds: Double, seconds: Double, wave: RestorationWave, output: URL
+) async throws -> SoundtrackReport {
     let restored = try readAudio(restoredURL, duration: seconds)
     let rate = restored.rate
     let margin = 0.05
     let wide = try readAudio(tapeURL, start: startSeconds - margin, duration: seconds + 2 * margin)
-    guard wide.rate == rate, wide.channels.count == restored.channels.count else { throw RenderError.setup("tape format differs from the restored clip") }
+    guard wide.rate == rate, wide.channels.count == restored.channels.count else {
+        throw RenderError.setup("tape format differs from the restored clip")
+    }
     let pad = Int((margin * rate).rounded())
     let lag = alignmentLag(restored.mono, Array(wide.mono[pad...]), rate: rate)
     let n = restored.frameCount
@@ -54,6 +60,7 @@ func buildSoundtrack(restoredURL: URL, tapeURL: URL, startSeconds: Double, secon
     let mixed = Audio(channels: channels, rate: rate)
     try? FileManager.default.removeItem(at: output)
     try writeAudio(mixed, to: output)
-    return SoundtrackReport(lagSamples: lag, restoredLUFS: restoredLoudness, tapeLUFS: try await measureLoudness(tape).integrated,
-                            tapeGainDB: gainDB, limited: limited, truePeak: truePeak(mixed.channels))
+    return SoundtrackReport(
+        lagSamples: lag, restoredLUFS: restoredLoudness, tapeLUFS: try await measureLoudness(tape).integrated,
+        tapeGainDB: gainDB, limited: limited, truePeak: truePeak(mixed.channels))
 }

@@ -31,7 +31,10 @@ private struct HighsPlan {
     init(_ s: HighsSettings, binHz: Double, half: Int) {
         func bin(_ f: Double) -> Int { min(half - 1, max(1, Int((f / binHz).rounded()))) }
         let referenceCenter = 2121.0
-        let k0 = bin(s.crossLow), k1 = bin(s.crossHigh), kTop = bin(s.ceiling), kFade = bin(s.ceiling - 2000)
+        let k0 = bin(s.crossLow)
+        let k1 = bin(s.crossHigh)
+        let kTop = bin(s.ceiling)
+        let kFade = bin(s.ceiling - 2000)
         bins = k0...kTop
         referenceBins = bin(1500)..<bin(3000)
         let orders = bins.map { max(2, Int((Double($0) * binHz / s.sourceTop).rounded(.up))) }
@@ -49,7 +52,8 @@ private struct HighsPlan {
         let kneeOctaves = log2(s.kneeHz / referenceCenter)
         shape = bins.map { k in
             let octave = log2(Double(k) * binHz / referenceCenter)
-            let below = min(octave, kneeOctaves), above = max(0, octave - kneeOctaves)
+            let below = min(octave, kneeOctaves)
+            let above = max(0, octave - kneeOctaves)
             return pow(10, ((s.slope + s.extraTilt) * below + (s.slopeAboveKnee + s.extraTilt) * above) / 10)
         }
         var groups: [Range<Int>] = []
@@ -75,17 +79,23 @@ func extendHighs(_ x: [Float], rate: Double, settings s: HighsSettings) -> [Floa
     var warm = false
     var balance = rawAverage
     var gain = [Float](repeating: 0, count: width)
-    var sines = gain, cosines = gain
+    var sines = gain
+    var cosines = gain
 
     return stft.process([x]) { _, spectra in
-        let fr = spectra[0].re, fi = spectra[0].im
+        let fr = spectra[0].re
+        let fi = spectra[0].im
         let power = vDSP.add(vDSP.square(fr[0..<half]), vDSP.square(fi[0..<half]))
         let reference = Double(vDSP.mean(power[plan.referenceBins])) + 1e-20
 
         let magnitude = vForce.sqrt(vDSP.gather(power, indices: plan.sourceIndices))
-        let phase = vDSP.multiply(vForce.atan2(x: vDSP.gather(fr, indices: plan.sourceIndices), y: vDSP.gather(fi, indices: plan.sourceIndices)), plan.order)
+        let phase = vDSP.multiply(
+            vForce.atan2(
+                x: vDSP.gather(fr, indices: plan.sourceIndices), y: vDSP.gather(fi, indices: plan.sourceIndices)),
+            plan.order)
         vForce.sincos(phase, sinResult: &sines, cosResult: &cosines)
-        var genR = vDSP.multiply(magnitude, cosines), genI = vDSP.multiply(magnitude, sines)
+        var genR = vDSP.multiply(magnitude, cosines)
+        var genI = vDSP.multiply(magnitude, sines)
         let raw = vDSP.floatToDouble(vDSP.add(vDSP.square(genR), vDSP.square(genI)))
 
         if !warm {
@@ -95,7 +105,8 @@ func extendHighs(_ x: [Float], rate: Double, settings s: HighsSettings) -> [Floa
         rawAverage = vDSP.add(rawAverage, vDSP.multiply(balanceAlpha, vDSP.subtract(raw, rawAverage)))
         let ratio = vDSP.divide(plan.shape, vDSP.add(1e-20, rawAverage))
         for group in plan.groups {
-            balance.replaceSubrange(group, with: vDSP.clip(vDSP.divide(ratio[group], vDSP.mean(ratio[group])), to: 0.1...10))
+            balance.replaceSubrange(
+                group, with: vDSP.clip(vDSP.divide(ratio[group], vDSP.mean(ratio[group])), to: 0.1...10))
         }
         let balanceGain = vDSP.doubleToFloat(vForce.sqrt(balance))
         genR = vDSP.multiply(genR, balanceGain)
@@ -104,18 +115,23 @@ func extendHighs(_ x: [Float], rate: Double, settings s: HighsSettings) -> [Floa
         let generatedPower = vDSP.floatToDouble(vDSP.add(vDSP.square(genR), vDSP.square(genI)))
         for (group, shapeSum) in zip(plan.groups, plan.groupShape) {
             let g = Float(min(pow(10, 1.5), sqrt(reference * shapeSum / (vDSP.sum(generatedPower[group]) + 1e-20))))
-            gain.replaceSubrange(group, with: vDSP.multiply(vDSP.multiply(g * amount, plan.fade[group]), plan.crossfade[group]))
+            gain.replaceSubrange(
+                group, with: vDSP.multiply(vDSP.multiply(g * amount, plan.fade[group]), plan.crossfade[group]))
         }
 
-        spectra[0].re.replaceSubrange(plan.bins, with: vDSP.add(vDSP.multiply(plan.keep, fr[plan.bins]), vDSP.multiply(gain, genR)))
-        spectra[0].im.replaceSubrange(plan.bins, with: vDSP.add(vDSP.multiply(plan.keep, fi[plan.bins]), vDSP.multiply(gain, genI)))
+        spectra[0].re.replaceSubrange(
+            plan.bins, with: vDSP.add(vDSP.multiply(plan.keep, fr[plan.bins]), vDSP.multiply(gain, genR)))
+        spectra[0].im.replaceSubrange(
+            plan.bins, with: vDSP.add(vDSP.multiply(plan.keep, fi[plan.bins]), vDSP.multiply(gain, genI)))
         vDSP.fill(&spectra[0].re[(plan.bins.upperBound + 1)...half], with: 0)
         vDSP.fill(&spectra[0].im[(plan.bins.upperBound + 1)...half], with: 0)
     }[0]
 }
 
 func runHighs(args: [String]) throws {
-    guard args.count >= 2 else { throw CommandError.usage("revival highs <in> <out.wav> [amountDB] [extraTiltDBPerOctave] [crossoverHz]") }
+    guard args.count >= 2 else {
+        throw CommandError.usage("revival highs <in> <out.wav> [amountDB] [extraTiltDBPerOctave] [crossoverHz]")
+    }
     var s = HighsSettings()
     s.amountDB = try number(args, 2, default: s.amountDB)
     s.extraTilt = try number(args, 3, default: s.extraTilt)

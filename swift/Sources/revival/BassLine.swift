@@ -89,7 +89,10 @@ private struct PitchGrid {
             while h <= s.maxHarmonics, Double(h) * f0 <= s.analysisCeilingHz {
                 let position = Double(h) * f0 / binHz
                 let bin = Int(position)
-                if bin + 1 < bins { taps.append(HarmonicTap(harmonic: h, bin: bin, fraction: Float(position - Double(bin)), weight: weight)) }
+                if bin + 1 < bins {
+                    taps.append(
+                        HarmonicTap(harmonic: h, bin: bin, fraction: Float(position - Double(bin)), weight: weight))
+                }
                 weight *= s.harmonicDecay
                 h += 1
             }
@@ -120,10 +123,13 @@ struct Whitener {
 
     init(count: Int, settings s: BassLineSettings) {
         exponents = [Float](repeating: s.compression / 2, count: count)
-        var upper = [UInt](), lower = [UInt](), widths = [Float]()
+        var upper = [UInt]()
+        var lower = [UInt]()
+        var widths = [Float]()
         for k in 0..<count {
             let reach = max(s.whitenMinBins, Int(Double(k) * s.whitenFraction))
-            let lo = max(0, k - reach), hi = min(count, k + reach + 1)
+            let lo = max(0, k - reach)
+            let hi = min(count, k + reach + 1)
             lower.append(UInt(lo + 1))
             upper.append(UInt(hi + 1))
             widths.append(Float(hi - lo))
@@ -147,7 +153,9 @@ private func viterbi(_ scores: [[Float]], settings s: BassLineSettings) -> [Int]
     let step = s.costPerSemitone / Float(s.stepsPerSemitone)
     let distance = vDSP.ramp(withInitialValue: Float(0), increment: 1, count: width)
     let transitionCosts = (0..<width).map { j in
-        vDSP.minimum(vDSP.multiply(step, vDSP.absolute(vDSP.add(-Float(j), distance))), [Float](repeating: s.jumpCost, count: width)) + [s.voicingCost]
+        vDSP.minimum(
+            vDSP.multiply(step, vDSP.absolute(vDSP.add(-Float(j), distance))),
+            [Float](repeating: s.jumpCost, count: width)) + [s.voicingCost]
     }
     let unvoicedState = UInt(width)
     var voiced = scores[0]
@@ -166,7 +174,8 @@ private func viterbi(_ scores: [[Float]], settings s: BassLineSettings) -> [Int]
         }
         let next = vDSP.add(best, scores[t])
         let (bestIndex, bestScore) = vDSP.indexOfMaximum(voiced)
-        let stay = unvoiced, enter = bestScore - s.voicingCost
+        let stay = unvoiced
+        let enter = bestScore - s.voicingCost
         let nextUnvoiced = max(stay, enter) + s.unvoicedScore
         backUnvoiced[t] = stay >= enter ? -1 : Int32(bestIndex)
         let top = max(vDSP.maximum(next), nextUnvoiced)
@@ -228,21 +237,24 @@ private struct HarmonicComb {
         let centres = (1...count).map { Double($0) * f0 / binHz }
         let amplitudes = centres.map { centre -> Float in
             let k = Int(centre.rounded())
-            let lo = max(0, k - 1), hi = min(power.count - 1, k + 1)
+            let lo = max(0, k - 1)
+            let hi = min(power.count - 1, k + 1)
             return lo <= hi ? vDSP.maximum(power[lo...hi]).squareRoot() : 0
         }
         for (i, centre) in centres.enumerated() {
             let previous = i > 0 ? amplitudes[i - 1] : nil
             let next = i + 1 < amplitudes.count ? amplitudes[i + 1] : nil
-            let neighbour = switch (previous, next) {
-            case let (p?, n?): (p * n).squareRoot()
-            case let (p?, nil): p
-            case let (nil, n?): n
-            case (nil, nil): amplitudes[i]
-            }
+            let neighbour =
+                switch (previous, next) {
+                case (let p?, let n?): (p * n).squareRoot()
+                case (let p?, nil): p
+                case (nil, let n?): n
+                case (nil, nil): amplitudes[i]
+                }
             let gain = amplitudes[i] > 0 ? min(1, s.smoothnessAllowance * neighbour / amplitudes[i]) : 0
             let reach = 3 * s.maskWidthBins
-            let lo = max(0, Int(centre - reach)), hi = min(mask.count - 1, Int(centre + reach) + 1)
+            let lo = max(0, Int(centre - reach))
+            let hi = min(mask.count - 1, Int(centre + reach) + 1)
             guard lo <= hi else { continue }
             for k in lo...hi {
                 let z = (Double(k) - centre) / s.maskWidthBins
@@ -253,7 +265,9 @@ private struct HarmonicComb {
     }
 }
 
-func separateBassLine(_ channels: [[Float]], rate: Double, settings s: BassLineSettings = BassLineSettings(), line given: BassLine? = nil) -> (bass: [[Float]], rest: [[Float]], line: BassLine, report: BassLineReport) {
+func separateBassLine(
+    _ channels: [[Float]], rate: Double, settings s: BassLineSettings = BassLineSettings(), line given: BassLine? = nil
+) -> (bass: [[Float]], rest: [[Float]], line: BassLine, report: BassLineReport) {
     let line = given ?? trackBassLine(monoMix(channels), rate: rate, settings: s)
     let stft = s.stft
     let binHz = stft.binHz(rate: rate)
@@ -263,7 +277,10 @@ func separateBassLine(_ channels: [[Float]], rate: Double, settings s: BassLineS
     var mask = [Float](repeating: 0, count: maskBins + 1)
     var decoy = mask
     var power = mask
-    var captured = 0.0, tritone = 0.0, shuffled = 0.0, total = 0.0
+    var captured = 0.0
+    var tritone = 0.0
+    var shuffled = 0.0
+    var total = 0.0
 
     let bass = stft.process(channels) { frame, spectra in
         let f0 = frame < line.hz.count ? line.hz[frame] : 0
@@ -304,9 +321,12 @@ func separateBassLine(_ channels: [[Float]], rate: Double, settings s: BassLineS
 }
 
 func runBassLine(args: [String]) throws {
-    guard args.count >= 3 else { throw CommandError.usage("revival bassline <in> <bass.wav> <rest.wav> [track.csv] [use-track.csv]") }
+    guard args.count >= 3 else {
+        throw CommandError.usage("revival bassline <in> <bass.wav> <rest.wav> [track.csv] [use-track.csv]")
+    }
     let input = try readAudio(URL(fileURLWithPath: args[0]))
-    let given = args.count > 4 ? try BassLine(csv: String(contentsOfFile: args[4], encoding: .utf8), rate: input.rate) : nil
+    let given =
+        args.count > 4 ? try BassLine(csv: String(contentsOfFile: args[4], encoding: .utf8), rate: input.rate) : nil
     let result = separateBassLine(input.channels, rate: input.rate, line: given)
     try writeAudio(Audio(channels: result.bass, rate: input.rate), to: URL(fileURLWithPath: args[1]))
     try writeAudio(Audio(channels: result.rest, rate: input.rate), to: URL(fileURLWithPath: args[2]))
@@ -314,6 +334,10 @@ func runBassLine(args: [String]) throws {
         try result.line.csv.write(toFile: args[3], atomically: true, encoding: .utf8)
     }
     let r = result.report
-    print(String(format: "voiced %.0f%%, median %.1f Hz, octave jumps %.1f/min, bass share of voiced low band %.1f dB, vs tritone decoy %+.1f dB, vs shuffled decoy %+.1f dB",
-                 r.voicedFraction * 100, r.medianHz, r.octaveJumpsPerMinute, r.bassShareDB, r.tritoneDecoyDB, r.shuffledDecoyDB))
+    print(
+        String(
+            format:
+                "voiced %.0f%%, median %.1f Hz, octave jumps %.1f/min, bass share of voiced low band %.1f dB, vs tritone decoy %+.1f dB, vs shuffled decoy %+.1f dB",
+            r.voicedFraction * 100, r.medianHz, r.octaveJumpsPerMinute, r.bassShareDB, r.tritoneDecoyDB,
+            r.shuffledDecoyDB))
 }

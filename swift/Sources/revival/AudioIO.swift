@@ -36,7 +36,9 @@ enum AudioError: Error, CustomStringConvertible {
 }
 
 func makeBuffer(_ format: AVAudioFormat, frames: AVAudioFrameCount) throws(AudioError) -> AVAudioPCMBuffer {
-    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { throw .cannotAllocate(frames: frames) }
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else {
+        throw .cannotAllocate(frames: frames)
+    }
     return buffer
 }
 

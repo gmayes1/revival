@@ -8,8 +8,10 @@ struct ComplexFFT {
     init(log2n: Int) {
         count = 1 << log2n
         do {
-            forwardTransform = try vDSP.DiscreteFourierTransform(count: count, direction: .forward, transformType: .complexComplex, ofType: Float.self)
-            inverseTransform = try vDSP.DiscreteFourierTransform(count: count, direction: .inverse, transformType: .complexComplex, ofType: Float.self)
+            forwardTransform = try vDSP.DiscreteFourierTransform(
+                count: count, direction: .forward, transformType: .complexComplex, ofType: Float.self)
+            inverseTransform = try vDSP.DiscreteFourierTransform(
+                count: count, direction: .inverse, transformType: .complexComplex, ofType: Float.self)
         } catch {
             preconditionFailure("vDSP has no \(count)-point complex DFT: \(error)")
         }
@@ -37,7 +39,8 @@ struct Spectrum {
     }
 
     mutating func mirrorToNegativeFrequencies() {
-        let n = re.count, half = n / 2
+        let n = re.count
+        let half = n / 2
         im[0] = 0
         im[half] = 0
         re.replaceSubrange((half + 1)..<n, with: re[1..<half])
@@ -85,7 +88,8 @@ struct STFT {
         let zero = [Float](repeating: 0, count: n)
         let padded = channels.map { zero + $0 + zero }
         var output = synthesize ? channels.map { _ in [Float](repeating: 0, count: count + 2 * n) } : []
-        var frameRe = zero, frameIm = zero
+        var frameRe = zero
+        var frameIm = zero
         var spectra = channels.map { _ in Spectrum(re: zero, im: zero) }
 
         var frame = 0

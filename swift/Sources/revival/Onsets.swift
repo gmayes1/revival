@@ -9,8 +9,10 @@ struct Onset {
 func detectOnsets(_ audio: Audio, lowHz: Double = 30, highHz: Double = 9000, minimumGap: Double = 0.09) -> [Onset] {
     let stft = STFT(log2n: 10, hopDivisor: 8)
     let binHz = stft.binHz(rate: audio.rate)
-    let lo = Int(lowHz / binHz), hi = Int(highHz / binHz)
-    var flux = [Float](), times = [Double]()
+    let lo = Int(lowHz / binHz)
+    let hi = Int(highHz / binHz)
+    var flux = [Float]()
+    var times = [Double]()
     var previous: [Float]?
     stft.analyze([audio.mono]) { frame, spectra in
         let power = spectra[0].power(through: hi)
@@ -53,6 +55,8 @@ func detectOnsets(_ audio: Audio, lowHz: Double = 30, highHz: Double = 9000, min
 func runOnsets(args: [String]) throws {
     guard args.count >= 2 else { throw CommandError.usage("revival onsets <audio> <out.csv>") }
     let onsets = detectOnsets(try readAudio(URL(fileURLWithPath: args[0])))
-    try (["seconds,strength"] + onsets.map { String(format: "%.4f,%.3f", $0.time, $0.strength) }).joined(separator: "\n").write(toFile: args[1], atomically: true, encoding: .utf8)
+    try (["seconds,strength"] + onsets.map { String(format: "%.4f,%.3f", $0.time, $0.strength) }).joined(
+        separator: "\n"
+    ).write(toFile: args[1], atomically: true, encoding: .utf8)
     print("\(onsets.count) onsets")
 }

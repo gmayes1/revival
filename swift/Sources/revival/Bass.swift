@@ -35,7 +35,9 @@ private func band(_ bins: Int, binHz: Double, low: Double, high: Double, edge: D
     }
 }
 
-package func tightenBass(_ channels: [[Float]], rate: Double, settings s: BassSettings) -> (channels: [[Float]], report: BassReport) {
+package func tightenBass(_ channels: [[Float]], rate: Double, settings s: BassSettings) -> (
+    channels: [[Float]], report: BassReport
+) {
     let stft = STFT(log2n: s.log2n, hopDivisor: s.hopDivisor)
     let half = stft.half
     let binHz = stft.binHz(rate: rate)
@@ -45,7 +47,10 @@ package func tightenBass(_ channels: [[Float]], rate: Double, settings s: BassSe
     let referenceBins = Int((s.referenceLow / binHz).rounded())..<Int((s.referenceHigh / binHz).rounded())
     let lift = band(half + 1, binHz: binHz, low: s.liftLow, high: s.liftHigh, edge: s.edgeHz)
     let liftGain = Float(pow(10, s.liftDB / 20)) - 1
-    let passBand = s.highpass > 0 ? band(half + 1, binHz: binHz, low: s.highpass, high: rate, edge: s.edgeHz / 2) : [Float](repeating: 1, count: half + 1)
+    let passBand =
+        s.highpass > 0
+        ? band(half + 1, binHz: binHz, low: s.highpass, high: rate, edge: s.edgeHz / 2)
+        : [Float](repeating: 1, count: half + 1)
     let staticCurve = vDSP.multiply(passBand, vDSP.add(1, vDSP.multiply(liftGain, lift)))
 
     let frameSeconds = stft.hopSeconds(rate: rate)
@@ -83,7 +88,9 @@ package func tightenBass(_ channels: [[Float]], rate: Double, settings s: BassSe
 }
 
 func runBass(args: [String]) throws {
-    guard args.count >= 2 else { throw CommandError.usage("revival bass <in> <out.wav> [liftDB] [humpAllowanceDB] [humpMaxCutDB]") }
+    guard args.count >= 2 else {
+        throw CommandError.usage("revival bass <in> <out.wav> [liftDB] [humpAllowanceDB] [humpMaxCutDB]")
+    }
     let defaults = BassSettings()
     var settings = defaults
     settings.liftDB = try number(args, 2, default: defaults.liftDB)
@@ -93,7 +100,10 @@ func runBass(args: [String]) throws {
     let (channels, report) = tightenBass(audio.channels, rate: audio.rate, settings: settings)
     audio.channels = channels
     try writeAudio(audio, to: URL(fileURLWithPath: args[1]))
-    print(String(format: "hump cut: mean %.1f dB, max %.1f dB, active %.0f%% of frames", report.meanCutDB, report.maxCutDB, report.framesCut * 100))
+    print(
+        String(
+            format: "hump cut: mean %.1f dB, max %.1f dB, active %.0f%% of frames", report.meanCutDB, report.maxCutDB,
+            report.framesCut * 100))
 }
 
 extension BassSettings {

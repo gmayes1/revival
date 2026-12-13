@@ -1,6 +1,7 @@
 import Accelerate
 import Foundation
 import Testing
+
 @testable import revival
 
 struct MasterTests {
@@ -23,7 +24,8 @@ struct MasterTests {
     }
 
     @Test func `gated momentary blocks reproduce the integrated loudness`() async throws {
-        let quiet = noise(seconds: 20, level: 0.05, seed: 32), loud = noise(seconds: 20, level: 0.4, seed: 33)
+        let quiet = noise(seconds: 20, level: 0.05, seed: 32)
+        let loud = noise(seconds: 20, level: 0.4, seed: 33)
         let audio = Audio(channels: zip(quiet.channels, loud.channels).map { $0 + $1 }, rate: rate)
         let loudness = try await measureLoudness(audio)
         #expect(abs(gatedLoudness(loudness.momentary.map(\.lufs)) - loudness.integrated) < 0.1)

@@ -36,7 +36,8 @@ func runRhythm(args: [String]) async throws {
     print("bars: \(list(t.bars))")
     print("sections: \(list(t.sections))")
     print("phrases: \(list(t.phrases))")
-    print("vocals: \(t.vocals.map { String(format: "%.2f–%.2f", $0.lowerBound, $0.upperBound) }.joined(separator: " "))")
+    print(
+        "vocals: \(t.vocals.map { String(format: "%.2f–%.2f", $0.lowerBound, $0.upperBound) }.joined(separator: " "))")
     print("drums: \(t.drums.map { String(format: "%.2f–%.2f", $0.lowerBound, $0.upperBound) }.joined(separator: " "))")
     print("beats: \(list(t.beats))")
 }
