@@ -50,19 +50,34 @@ private struct PitchGrid {
     }
 }
 
-private func whitened(_ power: ArraySlice<Float>, settings s: BassLineSettings) -> [Float] {
-    let magnitude = vForce.pow(bases: Array(power), exponents: [Float](repeating: s.compression / 2, count: power.count))
-    var cumulative = [Float](repeating: 0, count: magnitude.count + 1)
-    for k in magnitude.indices { cumulative[k + 1] = cumulative[k] + magnitude[k] }
-    var out = magnitude
-    for k in magnitude.indices {
-        let reach = max(s.whitenMinBins, Int(Double(k) * s.whitenFraction))
-        let lo = max(0, k - reach)
-        let hi = min(magnitude.count, k + reach + 1)
-        let mean = (cumulative[hi] - cumulative[lo]) / Float(hi - lo)
-        out[k] = magnitude[k] / (mean + 1e-9)
+private struct Whitener {
+    let exponents: [Float]
+    let upper: [UInt]
+    let lower: [UInt]
+    let inverseWidths: [Float]
+
+    init(count: Int, settings s: BassLineSettings) {
+        exponents = [Float](repeating: s.compression / 2, count: count)
+        var upper = [UInt](), lower = [UInt](), widths = [Float]()
+        for k in 0..<count {
+            let reach = max(s.whitenMinBins, Int(Double(k) * s.whitenFraction))
+            let lo = max(0, k - reach), hi = min(count, k + reach + 1)
+            lower.append(UInt(lo + 1))
+            upper.append(UInt(hi + 1))
+            widths.append(Float(hi - lo))
+        }
+        self.upper = upper
+        self.lower = lower
+        inverseWidths = vDSP.divide(1, widths)
     }
-    return out
+
+    func callAsFunction(_ power: [Float]) -> [Float] {
+        let magnitude = vForce.pow(bases: power, exponents: exponents)
+        let cumulative = [0] + vDSP.integrate(magnitude, using: .runningSum)
+        let sums = vDSP.subtract(vDSP.gather(cumulative, indices: upper), vDSP.gather(cumulative, indices: lower))
+        let means = vDSP.add(1e-9, vDSP.multiply(sums, inverseWidths))
+        return vDSP.divide(magnitude, means)
+    }
 }
 
 private func salience(_ white: [Float], grid: PitchGrid, binHz: Double, settings s: BassLineSettings) -> [Float] {
@@ -150,9 +165,10 @@ func trackBassLine(_ mono: [Float], rate: Double, settings s: BassLineSettings =
     let topBin = min(stft.half, Int(s.analysisCeilingHz / binHz) + 2 * s.whitenMinBins)
     var rows: [[Float]] = []
     rows.reserveCapacity(stft.frameCount(samples: mono.count))
+    let whiten = Whitener(count: topBin + 1, settings: s)
     _ = stft.run([mono], synthesize: false) { _, spectra in
         let power = vDSP.add(vDSP.square(spectra[0].re[0...topBin]), vDSP.square(spectra[0].im[0...topBin]))
-        rows.append(salience(whitened(power[...], settings: s), grid: grid, binHz: binHz, settings: s))
+        rows.append(salience(whiten(power), grid: grid, binHz: binHz, settings: s))
     }
     let path = viterbi(rows, settings: s)
     return BassLine(
@@ -172,7 +188,7 @@ private func comb(_ f0: Double, power: [Float], into mask: inout [Float], binHz:
     let amplitudes = centres.map { centre -> Float in
         let k = Int(centre.rounded())
         let lo = max(0, k - 1), hi = min(power.count - 1, k + 1)
-        return lo <= hi ? power[lo...hi].max()!.squareRoot() : 0
+        return lo <= hi ? vDSP.maximum(power[lo...hi]).squareRoot() : 0
     }
     for (i, centre) in centres.enumerated() {
         let previous = i > 0 ? amplitudes[i - 1] : nil
@@ -255,14 +271,31 @@ func separateBassLine(_ channels: [[Float]], rate: Double, settings s: BassLineS
     return (bass, rest, line, report)
 }
 
+func readTrack(_ path: String, like line: BassLine) throws -> BassLine {
+    let rows = try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n").dropFirst()
+    var copy = line
+    copy.hz = try rows.map { row in
+        let fields = row.split(separator: ",")
+        guard fields.count >= 2 else { throw CommandError.usage("bad track row: \(row)") }
+        return try number(String(fields[1]))
+    }
+    return copy
+}
+
 func runBassLine(args: [String]) throws {
-    let usage = "revival bassline <in> <bass.wav> <rest.wav> [track.csv]"
+    let usage = "revival bassline <in> <bass.wav> <rest.wav> [track.csv] [use-track.csv]"
     guard args.count >= 3 else { throw CommandError.usage(usage) }
     let input = try readAudio(URL(fileURLWithPath: args[0]))
-    let result = separateBassLine(input.ch, rate: input.rate)
+    var given: BassLine?
+    if args.count > 4 {
+        let stft = STFT(log2n: BassLineSettings().log2n, hopDivisor: BassLineSettings().hopDivisor)
+        let template = BassLine(hz: [], salience: [], hopSeconds: Double(stft.hop) / input.rate, firstFrameSeconds: stft.frameCenterSeconds(0, rate: input.rate))
+        given = try readTrack(args[4], like: template)
+    }
+    let result = separateBassLine(input.ch, rate: input.rate, line: given)
     try writeAudio(Audio(ch: result.bass, rate: input.rate), URL(fileURLWithPath: args[1]))
     try writeAudio(Audio(ch: result.rest, rate: input.rate), URL(fileURLWithPath: args[2]))
-    if args.count > 3 {
+    if args.count > 3, given == nil {
         let rows = result.line.hz.indices.map { t in
             String(format: "%.4f,%.2f,%.3f", result.line.firstFrameSeconds + Double(t) * result.line.hopSeconds, result.line.hz[t], result.line.salience[t])
         }
