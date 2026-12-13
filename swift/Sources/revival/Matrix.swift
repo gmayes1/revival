@@ -1,4 +1,5 @@
 import Accelerate
+import Configuration
 import Foundation
 
 func zeroPadded(_ x: [Float], to count: Int) -> [Float] {
@@ -95,7 +96,7 @@ func stretch(_ e: [Float], ratio: Double) -> [Float] {
     }
 }
 
-func locate(ref: [Float], src: [Float], rate: Double, ratioRange: ClosedRange<Double> = 0.985...1.015) -> (offset: Double, ratio: Double, score: Float) {
+package func locate(ref: [Float], src: [Float], rate: Double, ratioRange: ClosedRange<Double> = 0.985...1.015) -> (offset: Double, ratio: Double, score: Float) {
     let referenceEnvelope = onsetEnvelope(ref, rate: rate), sourceEnvelope = onsetEnvelope(src, rate: rate)
     func scan(_ ratios: some Sequence<Double>) -> (offset: Double, ratio: Double, score: Float) {
         var best = (offset: 0.0, ratio: 1.0, score: -Float.infinity)
@@ -243,10 +244,16 @@ func validityMask(times: [Int], valid: [Bool], count: Int) -> [Bool] {
     return mask
 }
 
-struct Channel {
+package struct Channel {
     let tape: Int
     let samples: [Float]
     let mask: [Bool]
+
+    package init(tape: Int, samples: [Float], mask: [Bool]) {
+        self.tape = tape
+        self.samples = samples
+        self.mask = mask
+    }
 }
 
 private struct CrossSpectra {
@@ -303,7 +310,7 @@ private func median(_ columns: [[Float]]) -> [Float] {
     return sorted[sorted.count / 2]
 }
 
-func coherentCombine(channels: [Channel], refIndex: Int, rate: Double, tau: Double, floorDB: Float) -> (direct: [Float], residual: [[Float]], snr: [Float]) {
+package func coherentCombine(channels: [Channel], refIndex: Int, rate: Double, tau: Double, floorDB: Float) -> (direct: [Float], residual: [[Float]], snr: [Float]) {
     let fft = ComplexFFT(log2n: 12)
     let n = fft.count, hop = n / 4, half = n / 2, bins = half + 1
     let count = channels[0].samples.count
@@ -441,9 +448,9 @@ func runMatrix(args: [String]) throws {
     try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
     let ref = try readAudio(URL(fileURLWithPath: args[1]), start: try number(args[2]), duration: try number(args[3]))
     let sources = args.dropFirst(4).map { URL(fileURLWithPath: $0) }
-    let environment = ProcessInfo.processInfo.environment
-    let tau = try number(environment["MATRIX_TAU"] ?? "0.25")
-    let floorDB = Float(try number(environment["MATRIX_FLOOR"] ?? "-18"))
+    let config = ConfigReader(provider: EnvironmentVariablesProvider())
+    let tau = try number(config.string(forKey: "matrix.tau", default: "0.25"))
+    let floorDB = Float(try number(config.string(forKey: "matrix.floor", default: "-18")))
     let rate = ref.rate
     let refMono = ref.mono
     let table = sincTable(taps: 32, phases: 1024)
