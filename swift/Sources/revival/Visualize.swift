@@ -192,6 +192,8 @@ func runVisualize(args all: [String]) async throws {
             let heading = g < 0.5 ? "The tape, split into five parts" : "Each part moved to its new level"
             lines.append(TextLine(text: run(heading, 40, .semibold, white(0.96)), x: at.x + 24, y: at.y + 30))
         }
+        let overflow = lines.map { $0.x + $0.text.size().width }.max().map { $0 - CGFloat(width - 120) } ?? 0
+        if overflow > 0 { lines = lines.map { TextLine(text: $0.text, x: $0.x - overflow, y: $0.y) } }
         try fillText(renderer.labels, lines: lines)
     }
     func draw(_ frame: Int) async throws {
