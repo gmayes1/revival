@@ -1,4 +1,5 @@
 import Accelerate
+import Configuration
 import Foundation
 
 func zeroPadded(_ x: [Float], to count: Int) -> [Float] {
@@ -441,9 +442,9 @@ func runMatrix(args: [String]) throws {
     try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
     let ref = try readAudio(URL(fileURLWithPath: args[1]), start: try number(args[2]), duration: try number(args[3]))
     let sources = args.dropFirst(4).map { URL(fileURLWithPath: $0) }
-    let environment = ProcessInfo.processInfo.environment
-    let tau = try number(environment["MATRIX_TAU"] ?? "0.25")
-    let floorDB = Float(try number(environment["MATRIX_FLOOR"] ?? "-18"))
+    let config = ConfigReader(provider: EnvironmentVariablesProvider())
+    let tau = try number(config.string(forKey: "matrix.tau", default: "0.25"))
+    let floorDB = Float(try number(config.string(forKey: "matrix.floor", default: "-18")))
     let rate = ref.rate
     let refMono = ref.mono
     let table = sincTable(taps: 32, phases: 1024)
