@@ -35,14 +35,16 @@ func makeBuffer(_ format: AVAudioFormat, frames: AVAudioFrameCount) throws(Audio
     return buffer
 }
 
-func createFloatFile(_ url: URL, rate: Double, channels: Int) throws -> AVAudioFile {
-    let settings: [String: Any] = [
-        AVFormatIDKey: kAudioFormatLinearPCM,
-        AVSampleRateKey: rate,
-        AVNumberOfChannelsKey: channels,
-        AVLinearPCMBitDepthKey: 32,
-        AVLinearPCMIsFloatKey: true,
-    ]
+func createAudioFile(_ url: URL, rate: Double, channels: Int) throws -> AVAudioFile {
+    var settings: [String: Any] = [AVSampleRateKey: rate, AVNumberOfChannelsKey: channels]
+    if url.pathExtension.lowercased() == "flac" {
+        settings[AVFormatIDKey] = kAudioFormatFLAC
+        settings[AVEncoderBitDepthHintKey] = 24
+    } else {
+        settings[AVFormatIDKey] = kAudioFormatLinearPCM
+        settings[AVLinearPCMBitDepthKey] = 32
+        settings[AVLinearPCMIsFloatKey] = true
+    }
     return try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
 }
 
@@ -53,21 +55,19 @@ func readAudio(_ url: URL, start: Double = 0, duration: Double? = nil) throws ->
     let available = max(0, file.length - first)
     let total = Int(duration.map { min(Int64($0 * format.sampleRate), available) } ?? available)
     file.framePosition = first
-    let chunk = try makeBuffer(format, frames: AVAudioFrameCount(min(max(total, 1), 1 << 20)))
     var channels = [[Float]](repeating: [], count: Int(format.channelCount))
     for c in channels.indices { channels[c].reserveCapacity(total) }
     var remaining = total
     while remaining > 0 {
-        try file.read(into: chunk, frameCount: AVAudioFrameCount(min(remaining, Int(chunk.frameCapacity))))
+        let chunk = try file.read(frameCount: AVAudioFrameCount(min(remaining, 1 << 20)))
         guard chunk.frameLength > 0 else { break }
-        let copy = AVReadOnlyAudioPCMBuffer(copying: chunk)
         for c in channels.indices {
-            guard case .float(let samples) = copy.channelData(c) else { throw AudioError.notFloat(url) }
+            guard case .float(let samples) = chunk.channelData(c) else { throw AudioError.notFloat(url) }
             channels[c].append(addingCapacity: samples.count) { out in
                 for i in samples.indices { out.append(samples[i]) }
             }
         }
-        remaining -= Int(chunk.frameLength)
+        remaining -= chunk.frameLength
     }
     return Audio(channels: channels, rate: format.sampleRate)
 }
@@ -86,7 +86,7 @@ func fill(_ buffer: AVAudioPCMBuffer, with channels: [[Float]], source url: URL)
 }
 
 func writeAudio(_ audio: Audio, to url: URL) throws {
-    let file = try createFloatFile(url, rate: audio.rate, channels: audio.channels.count)
+    let file = try createAudioFile(url, rate: audio.rate, channels: audio.channels.count)
     let buffer = try makeBuffer(file.processingFormat, frames: AVAudioFrameCount(audio.frameCount))
     try fill(buffer, with: audio.channels, source: url)
     try file.write(from: buffer)

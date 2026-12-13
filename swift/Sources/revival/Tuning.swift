@@ -76,7 +76,7 @@ func resampleSpeed(input: URL, output: URL, cents: Double) throws {
         return relabeled
     }
     if status == .error { throw error ?? AudioError.conversionFailed(input) }
-    try createFloatFile(output, rate: format.sampleRate, channels: Int(format.channelCount)).write(from: out)
+    try createAudioFile(output, rate: format.sampleRate, channels: Int(format.channelCount)).write(from: out)
 }
 
 func runTuning(args: [String]) throws {

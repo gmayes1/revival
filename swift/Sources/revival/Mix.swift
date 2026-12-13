@@ -113,7 +113,7 @@ func renderMix(specURL: URL) throws {
     defer { engine.stop() }
     for player in players { try player.playAudio() }
 
-    let out = try createFloatFile(base.appending(path: spec.out), rate: format.sampleRate, channels: Int(format.channelCount))
+    let out = try createAudioFile(base.appending(path: spec.out), rate: format.sampleRate, channels: Int(format.channelCount))
     let buffer = try makeBuffer(engine.manualRenderingFormat, frames: engine.manualRenderingMaximumFrameCount)
     while engine.manualRenderingSampleTime < frames {
         let count = min(AVAudioFrameCount(frames - engine.manualRenderingSampleTime), buffer.frameCapacity)

@@ -37,9 +37,10 @@ let commandSummary = """
     revival bass <in> <out.wav> [liftDB] [humpAllowanceDB] [humpMaxCutDB]
     revival bassline <in> <bass.wav> <rest.wav> [track.csv] [use-track.csv]
     revival highs <in> <out.wav> [amountDB] [extraTiltDBPerOctave] [crossoverHz]
+    revival master <in> <out.flac|out.wav> [targetLUFS] [peakDBFS]
     """
 
-func runCommand(_ args: [String]) throws {
+func runCommand(_ args: [String]) async throws {
     guard let name = args.first else { throw CommandError.usage(commandSummary) }
     let rest = Array(args.dropFirst())
     switch name {
@@ -50,6 +51,7 @@ func runCommand(_ args: [String]) throws {
     case "bass": try runBass(args: rest)
     case "bassline": try runBassLine(args: rest)
     case "highs": try runHighs(args: rest)
+    case "master": try await runMaster(args: rest)
     default: throw CommandError.unknownCommand(name)
     }
 }
