@@ -12,7 +12,7 @@ let lineageRows: [(String, String)] = [
     ("Reference only", "The independent Cooper audience tape (gd1970-06-24.124175.cooper.berger.flac16) was used to check speed and song lengths. None of it is in the mix."),
 ]
 
-func lineageCard(width: Int, height: Int) throws -> CGImage {
+func lineageCard(width: Int, height: Int, subject: String) throws -> CGImage {
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
     let info = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
     guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: info) else {
@@ -35,7 +35,7 @@ func lineageCard(width: Int, height: Int) throws -> CGImage {
         return bounds.height
     }
     top += place(text("Lineage", 84, .semibold, 0.96), x: left, width: valueWidth) + 24
-    top += place(text("Grateful Dead · Capitol Theatre, Port Chester NY · 24 June 1970, late show · St. Stephen from the Dark Star medley", 40, .regular, 0.66), x: left, width: CGFloat(width) - 2 * left) + 90
+    top += place(text("Grateful Dead · Capitol Theatre, Port Chester NY · 24 June 1970, late show · \(subject), from the Dark Star medley", 40, .regular, 0.66), x: left, width: CGFloat(width) - 2 * left) + 90
     for (label, value) in lineageRows {
         _ = place(text(label, 42, .medium, 0.6), x: left, width: valueX - left - 40)
         top += place(text(value, 42, .regular, 0.9), x: valueX, width: valueWidth) + 46

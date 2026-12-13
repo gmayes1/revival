@@ -76,3 +76,13 @@ func camera(at time: Float, path: [CameraKey] = flightPath) -> CameraState {
     let decay = exp(simd_mix(log(a.state.pastDecay), log(b.state.pastDecay), u * u * (3 - 2 * u)))
     return CameraState(eye: SIMD3(v[0], v[1], v[2]), target: SIMD3(v[3], v[4], v[5]), fov: v[6], pastDecay: decay, roll: v[7])
 }
+
+func retimed(_ path: [CameraKey], anchors: [(Double, Double)]) -> [CameraKey] {
+    func map(_ t: Float) -> Float {
+        let x = Double(t)
+        guard let i = anchors.indices.dropLast().last(where: { anchors[$0].0 <= x }) else { return t }
+        let (a0, b0) = anchors[i], (a1, b1) = anchors[i + 1]
+        return Float(b0 + (min(x, a1) - a0) / (a1 - a0) * (b1 - b0) + max(0, x - a1))
+    }
+    return path.map { CameraKey(map($0.time), state: $0.state) }
+}

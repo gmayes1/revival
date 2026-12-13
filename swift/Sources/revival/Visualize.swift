@@ -24,9 +24,10 @@ func copy(_ texture: any MTLTexture, into pixelBuffer: CVPixelBuffer) {
     texture.getBytes(CVPixelBufferGetBaseAddress(pixelBuffer)!, bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer), from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
 }
 
-func runVisualize(args: [String]) async throws {
+func runVisualize(args all: [String]) async throws {
+    let (song, args) = Song.parse(all)
     guard args.count >= 4 else {
-        throw CommandError.usage("revival visualize <stemsDir> <startSeconds> <seconds> <out.mp4|out.png> <audio.wav> [stillSeconds]")
+        throw CommandError.usage("revival visualize <stemsDir> <startSeconds> <seconds> <out.mp4|out.png> <audio.wav> [stillSeconds] [--title T] [--part P]")
     }
     let directory = URL(fileURLWithPath: args[0])
     let start = try number(args[1]), seconds = try number(args[2])
@@ -46,7 +47,11 @@ func runVisualize(args: [String]) async throws {
     func white(_ level: CGFloat) -> NSColor { NSColor(white: level, alpha: 1) }
     let titleLines = [
         TextLine(text: run("Grateful Dead", 34, .regular, white(0.62)), x: 240, y: 300),
-        TextLine(text: run("St. Stephen", 92, .semibold, white(0.95)), x: 232, y: 500),
+        TextLine(text: {
+            let line = NSMutableAttributedString(attributedString: run(song.title, 92, .semibold, white(0.95)))
+            if let part = song.part { line.append(run("   " + part, 46, .regular, white(0.62))) }
+            return line
+        }(), x: 232, y: 500),
         TextLine(text: run("Capitol Theatre, Port Chester NY · 24 June 1970, late show", 34, .regular, white(0.80)), x: 240, y: 620),
     ]
     let legend = NSMutableAttributedString()
@@ -60,7 +65,7 @@ func runVisualize(args: [String]) async throws {
         key.append(run(stem.label, 22, .regular, white(0.78)))
     }
     let creditLines = [
-        TextLine(text: run("Grateful Dead · St. Stephen · Port Chester, 24 June 1970", 24, .medium, white(0.88)), x: 240, y: 220),
+        TextLine(text: run("Grateful Dead · \(song.credit) · Port Chester, 24 June 1970", 24, .medium, white(0.88)), x: 240, y: 220),
         TextLine(text: run("Audience cassette by Ken & Judy Lee, restored · github.com/gmayes1/revival", 22, .regular, white(0.66)), x: 240, y: 292),
         TextLine(text: legend, x: 240, y: 364),
         TextLine(text: key, x: 222, y: 424),
@@ -69,11 +74,10 @@ func runVisualize(args: [String]) async throws {
     let timeline = try await analyzeTimeline(URL(fileURLWithPath: args[4]))
     let clock = BeatClock(timeline: timeline)
     let bars = timeline.bars
-    let path = snapped(flightPath, to: bars)
-    let hits = [5.52, 24.33, 40.58, 56.51, 67.18, 78.14, 89.20, 99.90, 110.63].map { Double(snap($0, to: bars)) }
-    let tapeStarts = zip(hits.dropLast(), hits.dropFirst()).map { previous, hit -> Double in
-        timeline.phrases.last { $0 < hit - 0.05 && $0 > previous + 4 } ?? hit - 2.7
-    }
+    let plan = ShowPlan(timeline: timeline, seconds: seconds)
+    print(plan.describe())
+    let hits = plan.hits, tapeStarts = plan.tapeStarts
+    let path = snapped(retimed(flightPath, anchors: [(0, 0), (43.29, plan.explodeStart), (50.93, plan.collapseEnd), (120, seconds)]), to: bars)
     let waves = RestorationWave(hits: hits, tapeStarts: tapeStarts, fps: fps, behindRows: behindRows)
     let track = waves.track(frames: frames, nowRow: behindRows)
     let dot = "\u{25CF} "
@@ -86,19 +90,13 @@ func runVisualize(args: [String]) async throws {
     let hearTape = hearingLines("You're hearing the tape", "speed-corrected and level-matched, nothing else", NSColor(white: 0.62, alpha: 1))
     let hearRestored = hearingLines("You're hearing the restoration", "the sound switches when the wave crosses the bright line", NSColor(srgbRed: 1.0, green: 0.66, blue: 0.18, alpha: 1))
     let panelWidth = 1640, panelHeight = 800
-    let panels = try MetricPanels(field: field, behindRows: behindRows, width: panelWidth, height: panelHeight, windows: [
-        PanelWindow(panel: .speed, start: snap(9.5, to: bars), end: snap(20, to: bars)),
-        PanelWindow(panel: .spectrum, start: snap(27, to: bars), end: 43.1),
-        PanelWindow(panel: .stems, start: snap(80.9, to: bars), end: snap(94.6, to: bars)),
-        PanelWindow(panel: .spectrum, start: snap(99.9, to: bars), end: snap(107.9, to: bars)),
-        PanelWindow(panel: .summary, start: snap(110.6, to: bars), end: 117),
-    ].map { PanelWindow(panel: $0.panel, start: $0.start - 0.3, end: $0.end - 0.3) })
+    let panels = try MetricPanels(field: field, behindRows: behindRows, width: panelWidth, height: panelHeight, windows: plan.panels)
     let panelX = Float(width - 140 - panelWidth), panelY: Float = 150
     let panelRect = SIMD4(panelX / Float(width), panelY / Float(height), (panelX + Float(panelWidth)) / Float(width), (panelY + Float(panelHeight)) / Float(height))
     let renderer = try FieldRenderer(field: field, wave: track, peakCrest: waves.peakCrest, panelWidth: panelWidth, panelHeight: panelHeight, renderWidth: width / 2, renderHeight: height / 2, outputWidth: width, outputHeight: height, aheadRows: aheadRows, behindRows: behindRows, title: titleLines, credit: creditLines, hearTape: hearTape, hearRestored: hearRestored)
     func state(_ frame: Int) -> CameraState { camera(at: Float(frame) / Float(fps), path: path) }
     func smooth(_ x: Double) -> Double { let v = min(1, max(0, x)); return v * v * (3 - 2 * v) }
-    let explodeStart = Double(snap(43.3, to: bars)), gainStart = Double(snap(45.9, to: bars)), collapseEnd = tapeStarts[2] - 0.15
+    let explodeStart = plan.explodeStart, gainStart = plan.gainStart, collapseEnd = plan.collapseEnd
     func explode(_ t: Double) -> Double { smooth((t - explodeStart) / 1.4) * (1 - smooth((t - collapseEnd + 1.4) / 1.4)) }
     func gainMix(_ t: Double) -> Double { smooth((t - gainStart) / 1.2) }
     func drawLabels(_ frame: Int, e: Float, g: Float) throws {
@@ -149,7 +147,7 @@ func runVisualize(args: [String]) async throws {
     if output.pathExtension.lowercased() == "png" {
         let target = args.count > 5 ? Int(try number(args[5]) * fps) : 0
         if target >= frames {
-            try writePNG(try lineageCard(width: width, height: height), to: output)
+            try writePNG(try lineageCard(width: width, height: height, subject: song.credit), to: output)
             return
         }
         for frame in max(0, target - 48)...target {
@@ -232,7 +230,7 @@ func runVisualize(args: [String]) async throws {
             try await video.append(CVReadOnlyPixelBuffer(pixels), with: CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps)))
             if frame % 600 == 0 { print("frame \(frame)/\(frames)") }
         }
-        let card = try lineageCard(width: width, height: height)
+        let card = try lineageCard(width: width, height: height, subject: song.credit)
         let cardFrames = Int(cardSeconds * fps)
         for index in 0..<cardFrames {
             let t = Double(index) / fps
