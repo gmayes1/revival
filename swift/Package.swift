@@ -9,7 +9,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-configuration", exact: "1.6.0", traits: []),
-        .package(url: "https://github.com/ordo-one/package-benchmark", exact: "1.43.4"),
+        .package(url: "https://github.com/ordo-one/benchmark", exact: "1.43.4"),
     ],
     targets: [
         .target(
@@ -26,9 +26,9 @@ let package = Package(
         ),
         .executableTarget(
             name: "RevivalBenchmarks",
-            dependencies: ["revival", .product(name: "Benchmark", package: "package-benchmark")],
+            dependencies: ["revival", .product(name: "Benchmark", package: "benchmark")],
             path: "Benchmarks/RevivalBenchmarks",
-            plugins: [.plugin(name: "BenchmarkPlugin", package: "package-benchmark")]
+            plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")]
         ),
         .testTarget(name: "revivalTests", dependencies: ["revival"], path: "Tests/revivalTests"),
     ]

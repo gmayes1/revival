@@ -1,6 +1,15 @@
 {
-  "originHash" : "1d3cdedab89657de3a6781a1d29f6de1b1cb8856a846a40dcc0ee068c3b8d2f0",
+  "originHash" : "ccd863b939cc20f87f3bd43c803965c7059d00372bb0a5b75c16bda9bd60dde7",
   "pins" : [
+    {
+      "identity" : "benchmark",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ordo-one/benchmark",
+      "state" : {
+        "revision" : "c49e4fc361e44bd55ff9817b5809bbb88c092fa1",
+        "version" : "1.43.4"
+      }
+    },
     {
       "identity" : "hdrhistogram-swift",
       "kind" : "remoteSourceControl",
@@ -17,15 +26,6 @@
       "state" : {
         "revision" : "e68877b6863d5f43a8e231b8d4c7a2ea43ef466d",
         "version" : "1.6.2"
-      }
-    },
-    {
-      "identity" : "package-benchmark",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/ordo-one/package-benchmark",
-      "state" : {
-        "revision" : "c49e4fc361e44bd55ff9817b5809bbb88c092fa1",
-        "version" : "1.43.4"
       }
     },
     {
