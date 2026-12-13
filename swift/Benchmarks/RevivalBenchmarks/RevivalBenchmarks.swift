@@ -6,7 +6,7 @@ struct Noise {
     var state: UInt64
 
     mutating func next() -> Float {
-        state = state &* 6364136223846793005 &+ 1442695040888963407
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
         return Float(Int64(bitPattern: state >> 11) - (1 << 52)) / Float(1 << 52)
     }
 }

@@ -68,19 +68,22 @@ func makeEQ(_ bands: [EQBand]) -> AVAudioUnitEQ {
 }
 
 func makePeakLimiter() -> AVAudioUnitEffect {
-    AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
-        componentType: kAudioUnitType_Effect,
-        componentSubType: kAudioUnitSubType_PeakLimiter,
-        componentManufacturer: kAudioUnitManufacturer_Apple,
-        componentFlags: 0,
-        componentFlagsMask: 0))
+    AVAudioUnitEffect(
+        audioComponentDescription: AudioComponentDescription(
+            componentType: kAudioUnitType_Effect,
+            componentSubType: kAudioUnitSubType_PeakLimiter,
+            componentManufacturer: kAudioUnitManufacturer_Apple,
+            componentFlags: 0,
+            componentFlagsMask: 0))
 }
 
 func renderMix(specURL: URL) throws {
     let spec = try JSONDecoder().decode(MixSpec.self, from: Data(contentsOf: specURL))
     let base = specURL.deletingLastPathComponent()
     let files = try spec.stems.map { try AVAudioFile(forReading: base.appending(path: $0.file)) }
-    guard let format = files.first?.processingFormat, let frames = files.map(\.length).max() else { throw MixError.noStems }
+    guard let format = files.first?.processingFormat, let frames = files.map(\.length).max() else {
+        throw MixError.noStems
+    }
 
     let engine = AVAudioEngine()
     try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
@@ -113,7 +116,8 @@ func renderMix(specURL: URL) throws {
     defer { engine.stop() }
     for player in players { try player.playAudio() }
 
-    let out = try createAudioFile(base.appending(path: spec.out), rate: format.sampleRate, channels: Int(format.channelCount))
+    let out = try createAudioFile(
+        base.appending(path: spec.out), rate: format.sampleRate, channels: Int(format.channelCount))
     let buffer = try makeBuffer(engine.manualRenderingFormat, frames: engine.manualRenderingMaximumFrameCount)
     while engine.manualRenderingSampleTime < frames {
         let count = min(AVAudioFrameCount(frames - engine.manualRenderingSampleTime), buffer.frameCapacity)

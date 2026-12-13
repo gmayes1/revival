@@ -35,7 +35,9 @@ struct RestorationWave {
         self.tapeStarts = tapeStarts
         rate = fps
         opening = -Double(behindRows) - 30
-        let surge = 3.4, ceiling = Self.ceiling, ebb = 1.0
+        let surge = 3.4
+        let ceiling = Self.ceiling
+        let ebb = 1.0
         var segments = [Segment]()
         for (i, hit) in hits.enumerated() {
             let previous = segments.last
@@ -46,7 +48,8 @@ struct RestorationWave {
             var reach = ceiling
             var segment = Segment(surgeStart: hit, from: from(hit), reach: reach, holdEnd: .infinity)
             for _ in 0..<40 {
-                var lo = hit - surge, hi = hit
+                var lo = hit - surge
+                var hi = hit
                 for _ in 0..<60 {
                     let s = (lo + hi) / 2
                     let lead = from(s) + (reach - from(s)) * Self.ease((hit - s) / surge)
@@ -62,7 +65,8 @@ struct RestorationWave {
                 let fit = Self.midpoint + fps * span - fps * ebb * (1 - exp(-span / ebb))
                 let newReach = min(ceiling, fit)
                 let decay = Self.decaySeconds(reach: newReach, ebb: ebb, rate: fps)
-                segment = Segment(surgeStart: start, from: from(start), reach: newReach, holdEnd: max(surgeEnd, next - decay))
+                segment = Segment(
+                    surgeStart: start, from: from(start), reach: newReach, holdEnd: max(surgeEnd, next - decay))
                 if abs(newReach - reach) < 1e-7 { break }
                 reach = newReach
             }
@@ -77,7 +81,8 @@ struct RestorationWave {
     }
 
     static func decaySeconds(reach: Double, ebb: Double, rate: Double) -> Double {
-        var lo = 0.0, hi = 120.0
+        var lo = 0.0
+        var hi = 120.0
         for _ in 0..<80 {
             let d = (lo + hi) / 2
             let lead = reach - rate * d + rate * ebb * (1 - exp(-d / ebb))
@@ -116,7 +121,8 @@ struct RestorationWave {
 
     func switches(until end: Double) -> [(time: Double, toRestored: Bool)] {
         var result = [(time: Double, toRestored: Bool)]()
-        var t = 0.0, previous = restoredWeight(lead(at: 0)) >= 0.5
+        var t = 0.0
+        var previous = restoredWeight(lead(at: 0)) >= 0.5
         let step = 1 / 48000.0
         while t < end {
             t += step

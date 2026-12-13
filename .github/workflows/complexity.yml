@@ -20,3 +20,10 @@ jobs:
           fail-on-threshold: "false"
           extra-args: --recursive
       - run: cat swift-complexity.txt >> "$GITHUB_STEP_SUMMARY"
+
+  swift-format:
+    runs-on: ubuntu-latest
+    container: swift:6.4.3-noble
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift format lint --strict --recursive .

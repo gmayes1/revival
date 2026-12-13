@@ -5,7 +5,7 @@ let package = Package(
     name: "revival",
     platforms: [.macOS("27.0")],
     products: [
-        .executable(name: "revival", targets: ["RevivalCLI"]),
+        .executable(name: "revival", targets: ["RevivalCLI"])
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-configuration", exact: "1.6.0", traits: []),

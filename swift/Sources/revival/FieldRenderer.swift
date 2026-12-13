@@ -41,7 +41,9 @@ struct FrameUniforms {
 }
 
 func halton(_ index: Int, _ base: Int) -> Float {
-    var result: Float = 0, f = 1 / Float(base), i = index
+    var result: Float = 0
+    var f = 1 / Float(base)
+    var i = index
     while i > 0 {
         result += f * Float(i % base)
         i /= base
@@ -110,10 +112,19 @@ final class FieldRenderer {
     private let scaler: any MTL4FXTemporalScaler
     private var previous: CameraState?
 
-    init(field: SoundField, wave: [WaveSample], peakCrest: Float, panelWidth: Int, panelHeight: Int, renderWidth: Int, renderHeight: Int, outputWidth: Int, outputHeight: Int, aheadRows: Int, behindRows: Int, title titleLines: [TextLine], credit creditLines: [TextLine], hearTape: [TextLine], hearRestored: [TextLine]) throws {
-        precondition(MemoryLayout<FrameUniforms>.stride == 288 && MemoryLayout<FrameUniforms>.offset(of: \.jitter) == 144 && MemoryLayout<FrameUniforms>.offset(of: \.rowBase) == 152 && MemoryLayout<FrameUniforms>.offset(of: \.panelRect) == 224)
+    init(
+        field: SoundField, wave: [WaveSample], peakCrest: Float, panelWidth: Int, panelHeight: Int, renderWidth: Int,
+        renderHeight: Int, outputWidth: Int, outputHeight: Int, aheadRows: Int, behindRows: Int,
+        title titleLines: [TextLine], credit creditLines: [TextLine], hearTape: [TextLine], hearRestored: [TextLine]
+    ) throws {
+        precondition(
+            MemoryLayout<FrameUniforms>.stride == 288 && MemoryLayout<FrameUniforms>.offset(of: \.jitter) == 144
+                && MemoryLayout<FrameUniforms>.offset(of: \.rowBase) == 152
+                && MemoryLayout<FrameUniforms>.offset(of: \.panelRect) == 224)
         guard let device = MTLCreateSystemDefaultDevice() else { throw RenderError.noDevice }
-        guard MTLFXTemporalScalerDescriptor.supportsDevice(device) else { throw RenderError.setup("MetalFX temporal scaler unsupported") }
+        guard MTLFXTemporalScalerDescriptor.supportsDevice(device) else {
+            throw RenderError.setup("MetalFX temporal scaler unsupported")
+        }
         self.device = device
         self.field = field
         self.wave = wave
@@ -125,7 +136,9 @@ final class FieldRenderer {
         gridRows = aheadRows + behindRows + 1
         nowRow = behindRows
 
-        guard let queue = device.makeMTL4CommandQueue(), let allocator = device.makeCommandAllocator(), let commandBuffer = device.makeCommandBuffer() else {
+        guard let queue = device.makeMTL4CommandQueue(), let allocator = device.makeCommandAllocator(),
+            let commandBuffer = device.makeCommandBuffer()
+        else {
             throw RenderError.setup("queue")
         }
         self.queue = queue
@@ -216,7 +229,9 @@ final class FieldRenderer {
         let translucent = MTLDepthStencilDescriptor()
         translucent.depthCompareFunction = .lessEqual
         translucent.isDepthWriteEnabled = false
-        guard let opaqueDepth = device.makeDepthStencilState(descriptor: opaque), let ghostDepth = device.makeDepthStencilState(descriptor: translucent) else {
+        guard let opaqueDepth = device.makeDepthStencilState(descriptor: opaque),
+            let ghostDepth = device.makeDepthStencilState(descriptor: translucent)
+        else {
             throw RenderError.setup("depth state")
         }
         self.opaqueDepth = opaqueDepth
@@ -237,12 +252,17 @@ final class FieldRenderer {
         computeTables = try (0..<6).map { _ in try table(buffers: 0, textures: 2) }
 
         func buffer<T>(_ array: [T]) throws -> any MTLBuffer {
-            guard let b = array.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }) else {
+            guard
+                let b = array.withUnsafeBytes({
+                    device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
+                })
+            else {
                 throw RenderError.setup("buffer")
             }
             return b
         }
-        guard let uniforms = device.makeBuffer(length: MemoryLayout<FrameUniforms>.stride, options: .storageModeShared) else { throw RenderError.setup("uniforms") }
+        guard let uniforms = device.makeBuffer(length: MemoryLayout<FrameUniforms>.stride, options: .storageModeShared)
+        else { throw RenderError.setup("uniforms") }
         self.uniforms = uniforms
         heights = try buffer(field.heights)
         before = try buffer(field.before)
@@ -255,7 +275,10 @@ final class FieldRenderer {
         indexData.reserveCapacity((vertexRows - 1) * (cols - 1) * 6)
         for r in 0..<(vertexRows - 1) {
             for c in 0..<(cols - 1) {
-                let a = UInt32(r * cols + c), b = a + 1, d = a + UInt32(cols), e = d + 1
+                let a = UInt32(r * cols + c)
+                let b = a + 1
+                let d = a + UInt32(cols)
+                let e = d + 1
                 indexData.append(contentsOf: [a, d, b, b, d, e])
             }
         }
@@ -274,7 +297,9 @@ final class FieldRenderer {
         scalerDescriptor.requiresSynchronousInitialization = true
         scalerDescriptor.isReactiveMaskTextureEnabled = true
         scalerDescriptor.reactiveMaskTextureFormat = .r8Unorm
-        guard let scaler = scalerDescriptor.makeTemporalScaler(device: device, compiler: compiler) else { throw RenderError.setup("temporal scaler") }
+        guard let scaler = scalerDescriptor.makeTemporalScaler(device: device, compiler: compiler) else {
+            throw RenderError.setup("temporal scaler")
+        }
         scaler.motionVectorScaleX = Float(renderWidth)
         scaler.motionVectorScaleY = Float(renderHeight)
         scaler.inputContentWidth = renderWidth
@@ -282,19 +307,31 @@ final class FieldRenderer {
         scaler.isDepthReversed = false
         self.scaler = scaler
 
-        func texture(_ format: MTLPixelFormat, _ width: Int, _ height: Int, _ usage: MTLTextureUsage, shared: Bool = false) throws -> any MTLTexture {
-            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+        func texture(
+            _ format: MTLPixelFormat, _ width: Int, _ height: Int, _ usage: MTLTextureUsage, shared: Bool = false
+        ) throws -> any MTLTexture {
+            let d = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: format, width: width, height: height, mipmapped: false)
             d.usage = usage
             d.storageMode = shared ? .shared : .private
-            guard let t = device.makeTexture(descriptor: d) else { throw RenderError.setup("texture \(format.rawValue)") }
+            guard let t = device.makeTexture(descriptor: d) else {
+                throw RenderError.setup("texture \(format.rawValue)")
+            }
             return t
         }
-        color = try texture(.rgba16Float, renderWidth, renderHeight, scaler.colorTextureUsage.union([.renderTarget, .shaderRead]))
-        motion = try texture(.rg16Float, renderWidth, renderHeight, scaler.motionTextureUsage.union([.renderTarget, .shaderRead]))
-        reactive = try texture(.r8Unorm, renderWidth, renderHeight, scaler.reactiveMaskTextureUsage.union([.renderTarget, .shaderRead]))
-        depth = try texture(.depth32Float, renderWidth, renderHeight, scaler.depthTextureUsage.union([.renderTarget, .shaderRead]))
-        upscaled = try texture(.rgba16Float, outputWidth, outputHeight, scaler.outputTextureUsage.union([.renderTarget, .shaderRead, .shaderWrite]))
-        let nearWidth = outputWidth / 4, nearHeight = outputHeight / 4
+        color = try texture(
+            .rgba16Float, renderWidth, renderHeight, scaler.colorTextureUsage.union([.renderTarget, .shaderRead]))
+        motion = try texture(
+            .rg16Float, renderWidth, renderHeight, scaler.motionTextureUsage.union([.renderTarget, .shaderRead]))
+        reactive = try texture(
+            .r8Unorm, renderWidth, renderHeight, scaler.reactiveMaskTextureUsage.union([.renderTarget, .shaderRead]))
+        depth = try texture(
+            .depth32Float, renderWidth, renderHeight, scaler.depthTextureUsage.union([.renderTarget, .shaderRead]))
+        upscaled = try texture(
+            .rgba16Float, outputWidth, outputHeight,
+            scaler.outputTextureUsage.union([.renderTarget, .shaderRead, .shaderWrite]))
+        let nearWidth = outputWidth / 4
+        let nearHeight = outputHeight / 4
         bloomNear = try texture(.rgba16Float, nearWidth, nearHeight, [.shaderRead, .shaderWrite])
         bloomNearScratch = try texture(.rgba16Float, nearWidth, nearHeight, [.shaderRead, .shaderWrite])
         bloomWide = try texture(.rgba16Float, nearWidth / 4, nearHeight / 4, [.shaderRead, .shaderWrite])
@@ -303,7 +340,8 @@ final class FieldRenderer {
         title = try textTexture(device: device, width: outputWidth, height: outputHeight, lines: titleLines)
         credit = try textTexture(device: device, width: outputWidth, height: outputHeight, lines: creditLines)
         self.hearTape = try textTexture(device: device, width: outputWidth, height: outputHeight, lines: hearTape)
-        self.hearRestored = try textTexture(device: device, width: outputWidth, height: outputHeight, lines: hearRestored)
+        self.hearRestored = try textTexture(
+            device: device, width: outputWidth, height: outputHeight, lines: hearRestored)
         labels = try textTexture(device: device, width: outputWidth, height: outputHeight, lines: [])
         panel = try texture(.rgba8Unorm_srgb, panelWidth, panelHeight, [.shaderRead], shared: true)
 
@@ -322,7 +360,9 @@ final class FieldRenderer {
         compositeTable.setAddress(uniforms.gpuAddress, index: 0)
         layerTable.setAddress(uniforms.gpuAddress, index: 0)
         layerTable.setAddress(layers.gpuAddress, index: 1)
-        for (index, t) in [upscaled, bloomNear, bloomWide, title, credit, panel, self.hearTape, self.hearRestored, labels].enumerated() {
+        for (index, t) in [
+            upscaled, bloomNear, bloomWide, title, credit, panel, self.hearTape, self.hearRestored, labels,
+        ].enumerated() {
             compositeTable.setTexture(t.gpuResourceID, index: index)
         }
         let chain: [(any MTLTexture, any MTLTexture)] = [
@@ -337,7 +377,11 @@ final class FieldRenderer {
         let residencyDescriptor = MTLResidencySetDescriptor()
         residencyDescriptor.initialCapacity = 24
         residency = try device.makeResidencySet(descriptor: residencyDescriptor)
-        let allocations: [any MTLAllocation] = [uniforms, heights, before, colors, indices, track, color, motion, reactive, depth, upscaled, bloomNear, bloomNearScratch, bloomWide, bloomWideScratch, output, title, credit, panel, self.hearTape, self.hearRestored, labels, layers]
+        let allocations: [any MTLAllocation] = [
+            uniforms, heights, before, colors, indices, track, color, motion, reactive, depth, upscaled, bloomNear,
+            bloomNearScratch, bloomWide, bloomWideScratch, output, title, credit, panel, self.hearTape,
+            self.hearRestored, labels, layers,
+        ]
         for allocation in allocations {
             residency.addAllocation(allocation)
         }
@@ -358,7 +402,12 @@ final class FieldRenderer {
         cameraViewProjection(state, aspect: Float(renderWidth) / Float(renderHeight))
     }
 
-    func render(frame: Int, state: CameraState, totalFrames: Int, panelRect: SIMD4<Float> = .zero, panelOpacity: Float = 0, hearing: Float = 1, explode: Float = 0, gainMix: Float = 0, beat: BeatState = BeatState(rippleRadius: 0, rippleAmp: 0, pulse: 0), previousBeat: BeatState = BeatState(rippleRadius: 0, rippleAmp: 0, pulse: 0)) async throws {
+    func render(
+        frame: Int, state: CameraState, totalFrames: Int, panelRect: SIMD4<Float> = .zero, panelOpacity: Float = 0,
+        hearing: Float = 1, explode: Float = 0, gainMix: Float = 0,
+        beat: BeatState = BeatState(rippleRadius: 0, rippleAmp: 0, pulse: 0),
+        previousBeat: BeatState = BeatState(rippleRadius: 0, rippleAmp: 0, pulse: 0)
+    ) async throws {
         let t = Float(frame) / Float(field.fps)
         let total = Float(totalFrames) / Float(field.fps)
         let reset = previous == nil
@@ -409,20 +458,28 @@ final class FieldRenderer {
         scenePass.depthAttachment.loadAction = .clear
         scenePass.depthAttachment.clearDepth = 1
         scenePass.depthAttachment.storeAction = .store
-        guard let scene = commandBuffer.makeRenderCommandEncoder(descriptor: scenePass) else { throw RenderError.setup("scene encoder") }
+        guard let scene = commandBuffer.makeRenderCommandEncoder(descriptor: scenePass) else {
+            throw RenderError.setup("scene encoder")
+        }
         scene.setCullMode(.none)
         scene.setRenderPipelineState(fieldPipeline)
         scene.setDepthStencilState(opaqueDepth)
         scene.setArgumentTable(fieldTable, stages: [.vertex, .fragment])
-        scene.drawIndexedPrimitives(primitiveType: .triangle, indexCount: indexCount, indexType: .uint32, indexBuffer: indices.gpuAddress, indexBufferLength: indices.length)
+        scene.drawIndexedPrimitives(
+            primitiveType: .triangle, indexCount: indexCount, indexType: .uint32, indexBuffer: indices.gpuAddress,
+            indexBufferLength: indices.length)
         scene.setRenderPipelineState(ghostPipeline)
         scene.setDepthStencilState(ghostDepth)
         scene.setArgumentTable(ghostTable, stages: [.vertex, .fragment])
-        scene.drawIndexedPrimitives(primitiveType: .triangle, indexCount: indexCount, indexType: .uint32, indexBuffer: indices.gpuAddress, indexBufferLength: indices.length)
+        scene.drawIndexedPrimitives(
+            primitiveType: .triangle, indexCount: indexCount, indexType: .uint32, indexBuffer: indices.gpuAddress,
+            indexBufferLength: indices.length)
         if explode > 0 {
             scene.setRenderPipelineState(layerPipeline)
             scene.setArgumentTable(layerTable, stages: [.vertex, .fragment])
-            scene.drawIndexedPrimitives(primitiveType: .triangle, indexCount: indexCount, indexType: .uint32, indexBuffer: indices.gpuAddress, indexBufferLength: indices.length, instanceCount: stemPalette.count)
+            scene.drawIndexedPrimitives(
+                primitiveType: .triangle, indexCount: indexCount, indexType: .uint32, indexBuffer: indices.gpuAddress,
+                indexBufferLength: indices.length, instanceCount: stemPalette.count)
         }
         scene.setRenderPipelineState(sprayPipeline)
         scene.setArgumentTable(sprayTable, stages: [.vertex, .fragment])
@@ -449,7 +506,9 @@ final class FieldRenderer {
         for (index, step) in steps.enumerated() {
             bloom.setComputePipelineState(step.0)
             bloom.setArgumentTable(computeTables[index])
-            bloom.dispatchThreads(threadsPerGrid: MTLSize(width: step.1.width, height: step.1.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+            bloom.dispatchThreads(
+                threadsPerGrid: MTLSize(width: step.1.width, height: step.1.height, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
             bloom.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
         }
         bloom.barrier(afterStages: .dispatch, beforeQueueStages: .fragment, visibilityOptions: .device)
@@ -459,7 +518,9 @@ final class FieldRenderer {
         finalPass.colorAttachments[0].texture = output
         finalPass.colorAttachments[0].loadAction = .dontCare
         finalPass.colorAttachments[0].storeAction = .store
-        guard let final = commandBuffer.makeRenderCommandEncoder(descriptor: finalPass) else { throw RenderError.setup("composite encoder") }
+        guard let final = commandBuffer.makeRenderCommandEncoder(descriptor: finalPass) else {
+            throw RenderError.setup("composite encoder")
+        }
         final.barrier(afterQueueStages: [.dispatch, .fragment], beforeStages: .fragment, visibilityOptions: .device)
         final.setRenderPipelineState(compositePipeline)
         final.setArgumentTable(compositeTable, stages: [.fragment])
@@ -474,7 +535,11 @@ final class FieldRenderer {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             let options = MTL4CommitOptions()
             options.addFeedbackHandler { feedback in
-                if let error = feedback.error { continuation.resume(throwing: RenderError.gpu(error.localizedDescription)) } else { continuation.resume() }
+                if let error = feedback.error {
+                    continuation.resume(throwing: RenderError.gpu(error.localizedDescription))
+                } else {
+                    continuation.resume()
+                }
             }
             queue.commit([buffer], options: options)
         }

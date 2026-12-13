@@ -1,6 +1,7 @@
 import Accelerate
 import Foundation
 import Testing
+
 @testable import revival
 
 struct STFTTests {
@@ -44,9 +45,11 @@ struct AlignmentTests {
     }
 
     @Test func `fractional delay matches the analytic signal`() {
-        let hz = 440.0, delay = 10.25
+        let hz = 440.0
+        let delay = 10.25
         let source = (0..<8192).map { Float(sin(2 * .pi * hz * Double($0) / rate)) }
-        let out = applyDelay(source, times: [0, 8191], delays: [delay, delay], count: 8192, table: sincTable(taps: 32, phases: 1024))
+        let out = applyDelay(
+            source, times: [0, 8191], delays: [delay, delay], count: 8192, table: sincTable(taps: 32, phases: 1024))
         let expected = (0..<8192).map { Float(sin(2 * .pi * hz * (Double($0) + delay) / rate)) }
         let middle = 100..<8000
         #expect(levelDB(vDSP.subtract(Array(out[middle]), Array(expected[middle]))) < -50)
@@ -55,7 +58,8 @@ struct AlignmentTests {
 
 struct MixSpecTests {
     @Test func `decodes the bold spec format`() throws {
-        let json = #"{"stems":[{"file":"a.wav","gain":5,"eq":[{"type":"highpass","f":120},{"type":"parametric","f":2800,"g":5,"bw":1.2}]}],"master":[{"type":"highshelf","f":4200,"g":7}],"limiter":false,"out":"x.wav"}"#
+        let json =
+            #"{"stems":[{"file":"a.wav","gain":5,"eq":[{"type":"highpass","f":120},{"type":"parametric","f":2800,"g":5,"bw":1.2}]}],"master":[{"type":"highshelf","f":4200,"g":7}],"limiter":false,"out":"x.wav"}"#
         let spec = try JSONDecoder().decode(MixSpec.self, from: Data(json.utf8))
         let eq = try #require(spec.stems.first?.eq)
         #expect(eq.map(\.kind) == [.highpass, .parametric])

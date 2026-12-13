@@ -63,7 +63,10 @@ enum MasterError: Error, CustomStringConvertible {
 }
 
 func standardFormat(_ audio: Audio) throws(MasterError) -> AVAudioFormat {
-    guard let format = AVAudioFormat(standardFormatWithSampleRate: audio.rate, channels: AVAudioChannelCount(audio.channels.count)) else {
+    guard
+        let format = AVAudioFormat(
+            standardFormatWithSampleRate: audio.rate, channels: AVAudioChannelCount(audio.channels.count))
+    else {
         throw .badFormat(channels: audio.channels.count)
     }
     return format
@@ -124,12 +127,15 @@ func peakLimit(_ audio: Audio, gainDB: Double) throws -> Audio {
     for c in channels.indices { channels[c].reserveCapacity(audio.frameCount) }
     let rendered = try makeBuffer(engine.manualRenderingFormat, frames: engine.manualRenderingMaximumFrameCount)
     while engine.manualRenderingSampleTime < audio.frameCount {
-        let count = min(AVAudioFrameCount(Int64(audio.frameCount) - engine.manualRenderingSampleTime), rendered.frameCapacity)
+        let count = min(
+            AVAudioFrameCount(Int64(audio.frameCount) - engine.manualRenderingSampleTime), rendered.frameCapacity)
         let status = try engine.renderOffline(count, to: rendered)
         guard status == .success else { throw MasterError.renderFailed(status) }
         let chunk = AVReadOnlyAudioPCMBuffer(copying: rendered)
         for c in channels.indices {
-            guard case .float(let samples) = chunk.channelData(c) else { throw AudioError.notFloat(URL(fileURLWithPath: "memory")) }
+            guard case .float(let samples) = chunk.channelData(c) else {
+                throw AudioError.notFloat(URL(fileURLWithPath: "memory"))
+            }
             channels[c].append(addingCapacity: samples.count) { out in
                 for i in samples.indices { out.append(samples[i]) }
             }
@@ -148,15 +154,22 @@ func master(_ input: Audio, targetLUFS: Double, peakDBTP: Double) async throws -
 }
 
 func runMaster(args: [String]) async throws {
-    guard args.count >= 2 else { throw CommandError.usage("revival master <in> <out.flac|out.wav> [targetLUFS] [truePeakDBTP]") }
+    guard args.count >= 2 else {
+        throw CommandError.usage("revival master <in> <out.flac|out.wav> [targetLUFS] [truePeakDBTP]")
+    }
     let target = try number(args, 2, default: -16)
     let peak = try number(args, 3, default: -1)
-    let (output, preGain) = try await master(try readAudio(URL(fileURLWithPath: args[0])), targetLUFS: target, peakDBTP: peak)
+    let (output, preGain) = try await master(
+        try readAudio(URL(fileURLWithPath: args[0])), targetLUFS: target, peakDBTP: peak)
     try writeAudio(output, to: URL(fileURLWithPath: args[1]))
     let result = try await measureLoudness(output)
     let minutes = stride(from: 0.0, to: Double(output.frameCount) / output.rate - 60, by: 60).map {
         String(format: "%.0f", result.integrated(from: $0, to: $0 + 60))
     }
-    print(String(format: "%@: %.1f LUFS, true peak %.2f dBTP, sample peak %.2f dBFS, pre-gain %+.2f dB", URL(fileURLWithPath: args[1]).lastPathComponent, result.integrated, result.truePeak, result.samplePeak, preGain))
+    print(
+        String(
+            format: "%@: %.1f LUFS, true peak %.2f dBTP, sample peak %.2f dBFS, pre-gain %+.2f dB",
+            URL(fileURLWithPath: args[1]).lastPathComponent, result.integrated, result.truePeak, result.samplePeak,
+            preGain))
     print("  per-minute LUFS " + minutes.joined(separator: " "))
 }
