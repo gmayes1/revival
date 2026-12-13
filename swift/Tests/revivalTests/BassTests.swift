@@ -16,7 +16,7 @@ func levelDB(_ x: [Float]) -> Double {
 
 struct BassTests {
     @Test func `neutral settings pass audio through unchanged`() {
-        var generator = SystemRandomNumberGenerator()
+        var generator = SeededGenerator(seed: 3)
         let noise = (0..<Int(rate)).map { _ in Float.random(in: -0.2...0.2, using: &generator) }
         let (out, report) = tightenBass([noise, noise], rate: rate, settings: .neutral)
         let residual = vDSP.subtract(out[0], noise)
@@ -53,9 +53,21 @@ struct BassTests {
     }
 
     @Test func `hump cut leaves a flat spectrum alone`() {
-        var generator = SystemRandomNumberGenerator()
+        var generator = SeededGenerator(seed: 7)
         let input = (0..<Int(rate * 2)).map { _ in Float.random(in: -0.2...0.2, using: &generator) }
         let (_, report) = tightenBass([input], rate: rate, settings: BassSettings())
         #expect(report.maxCutDB == 0)
+    }
+}
+
+struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
     }
 }

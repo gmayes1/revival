@@ -1,5 +1,6 @@
-sources/
+/sources/
 scratch/
 .venv/
 work/
 swift/.build/
+out/
