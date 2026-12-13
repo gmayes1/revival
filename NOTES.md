@@ -17,3 +17,8 @@
 - Cooper (`gd1970-06-24.124175.cooper.berger.flac16`) is an independent recording. Its deck ran about 58 cents slow; the tuning estimator folds at +-50 c and read +40. Corrected St. Stephen lengths match Lee within 0.13%. Cooper has about 7 dB more energy at 4.5-5.5 kHz.
 - Independent tapes are not waveform-coherent (GCC-PHAT finds nothing above noise between Lee and Cooper); alignment only holds at onset-envelope level (~10 ms). Combining has to be magnitude-domain.
 - vDSP.FFT<DSPSplitComplex>.transform is not an n-point complex FFT. CFFT now uses vDSP.DiscreteFourierTransform .complexComplex. Matrix results from before that fix are void.
+
+## Bass (2026-12-12)
+- Low peaks at 109/164/219/246/328 Hz are the band's notes (A Mixolydian), not room modes; no notching.
+- Neither Demucs nor Logic Pro 13 Stem Splitter finds a bass stem on this tape (Logic bass stem -57 dB vs mix -15.6 dB); the bass sits inside the guitar/other stem and the 130-260 Hz hump.
+- `revival bass`: linked-stereo STFT dynamic cut of the 130-260 Hz hump against 300-1200 Hz, lift 45-110 Hz, high-pass 35 Hz. Swift Testing suite in swift/Tests.
