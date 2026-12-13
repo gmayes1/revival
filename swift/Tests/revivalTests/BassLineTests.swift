@@ -72,3 +72,19 @@ struct BassLineTests {
         #expect(result.report.tritoneDecoyDB > 3)
     }
 }
+
+struct WhitenerTests {
+    @Test func `each bin is divided by the mean of its own window`() {
+        var settings = BassLineSettings()
+        settings.compression = 2
+        var generator = SeededGenerator(seed: 21)
+        let power = (0..<200).map { _ in Float.random(in: 0.1...4, using: &generator) }
+        let white = Whitener(count: power.count, settings: settings)(power)
+        for k in power.indices {
+            let reach = max(settings.whitenMinBins, Int(Double(k) * settings.whitenFraction))
+            let window = power[max(0, k - reach)..<min(power.count, k + reach + 1)]
+            let mean = window.reduce(0, +) / Float(window.count)
+            #expect(abs(white[k] - power[k] / (mean + 1e-9)) < 1e-4 * white[k])
+        }
+    }
+}

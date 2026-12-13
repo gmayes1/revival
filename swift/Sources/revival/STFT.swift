@@ -1,8 +1,50 @@
 import Accelerate
 
+struct ComplexFFT {
+    let count: Int
+    private let forwardTransform: vDSP.DiscreteFourierTransform<Float>
+    private let inverseTransform: vDSP.DiscreteFourierTransform<Float>
+
+    init(log2n: Int) {
+        count = 1 << log2n
+        do {
+            forwardTransform = try vDSP.DiscreteFourierTransform(count: count, direction: .forward, transformType: .complexComplex, ofType: Float.self)
+            inverseTransform = try vDSP.DiscreteFourierTransform(count: count, direction: .inverse, transformType: .complexComplex, ofType: Float.self)
+        } catch {
+            preconditionFailure("vDSP has no \(count)-point complex DFT: \(error)")
+        }
+    }
+
+    func forward(_ re: [Float], _ im: [Float], re outRe: inout [Float], im outIm: inout [Float]) {
+        forwardTransform.transform(inputReal: re, inputImaginary: im, outputReal: &outRe, outputImaginary: &outIm)
+    }
+
+    func inverse(_ re: [Float], _ im: [Float], re outRe: inout [Float], im outIm: inout [Float]) {
+        inverseTransform.transform(inputReal: re, inputImaginary: im, outputReal: &outRe, outputImaginary: &outIm)
+    }
+}
+
 struct Spectrum {
     var re: [Float]
     var im: [Float]
+
+    mutating func load(_ fft: ComplexFFT, re inputRe: [Float], im inputIm: [Float]) {
+        fft.forward(inputRe, inputIm, re: &re, im: &im)
+    }
+
+    func power(through top: Int) -> [Float] {
+        vDSP.add(vDSP.square(re[0...top]), vDSP.square(im[0...top]))
+    }
+
+    mutating func mirrorToNegativeFrequencies() {
+        let n = re.count, half = n / 2
+        im[0] = 0
+        im[half] = 0
+        for k in 1..<half {
+            re[n - k] = re[k]
+            im[n - k] = -im[k]
+        }
+    }
 }
 
 func periodicHann(_ n: Int) -> [Float] {
@@ -19,23 +61,32 @@ struct STFT {
 
     func binHz(rate: Double) -> Double { rate / Double(n) }
 
+    func hopSeconds(rate: Double) -> Double { Double(hop) / rate }
+
     func frameCount(samples: Int) -> Int { (samples + n) / hop + 1 }
 
     func frameCenterSeconds(_ frame: Int, rate: Double) -> Double {
         Double(frame * hop - n / 2) / rate
     }
 
-    func run(_ channels: [[Float]], synthesize: Bool, body: (_ frame: Int, _ spectra: inout [Spectrum]) -> Void) -> [[Float]] {
-        let fft = CFFT(log2n: log2n)
+    func analyze(_ channels: [[Float]], body: (_ frame: Int, _ spectra: [Spectrum]) -> Void) {
+        _ = frames(channels, synthesize: false) { frame, spectra in body(frame, spectra) }
+    }
+
+    func process(_ channels: [[Float]], body: (_ frame: Int, _ spectra: inout [Spectrum]) -> Void) -> [[Float]] {
+        frames(channels, synthesize: true, body: body)
+    }
+
+    private func frames(_ channels: [[Float]], synthesize: Bool, body: (Int, inout [Spectrum]) -> Void) -> [[Float]] {
+        let fft = ComplexFFT(log2n: log2n)
         let count = channels.first?.count ?? 0
         let window = periodicHann(n)
         let norm = Float(n) * Float(hopDivisor) * 0.375
-        let padding = [Float](repeating: 0, count: n)
-        let padded = channels.map { padding + $0 + padding }
+        let zero = [Float](repeating: 0, count: n)
+        let padded = channels.map { zero + $0 + zero }
         var output = synthesize ? channels.map { _ in [Float](repeating: 0, count: count + 2 * n) } : []
-        var frameRe = [Float](repeating: 0, count: n)
-        var frameIm = frameRe
-        var spectra = channels.map { _ in Spectrum(re: frameRe, im: frameRe) }
+        var frameRe = zero, frameIm = zero
+        var spectra = channels.map { _ in Spectrum(re: zero, im: zero) }
 
         var frame = 0
         var start = 0
@@ -43,22 +94,13 @@ struct STFT {
             for c in channels.indices {
                 vDSP.multiply(padded[c][start + half..<start + n], window[half..<n], result: &frameRe[0..<half])
                 vDSP.multiply(padded[c][start..<start + half], window[0..<half], result: &frameRe[half..<n])
-                vDSP.fill(&frameIm, with: 0)
-                var spectrum = spectra[c]
-                fft.run(frameRe, frameIm, &spectrum.re, &spectrum.im, inverse: false)
-                spectra[c] = spectrum
+                spectra[c].load(fft, re: frameRe, im: zero)
             }
             body(frame, &spectra)
             if synthesize {
                 for c in channels.indices {
-                    spectra[c].im[0] = 0
-                    spectra[c].im[half] = 0
-                    for k in 1..<half {
-                        spectra[c].re[n - k] = spectra[c].re[k]
-                        spectra[c].im[n - k] = -spectra[c].im[k]
-                    }
-                    let spectrum = spectra[c]
-                    fft.run(spectrum.re, spectrum.im, &frameRe, &frameIm, inverse: true)
+                    spectra[c].mirrorToNegativeFrequencies()
+                    fft.inverse(spectra[c].re, spectra[c].im, re: &frameRe, im: &frameIm)
                     vDSP.multiply(frameRe[0..<half], window[half..<n], result: &frameIm[half..<n])
                     vDSP.multiply(frameRe[half..<n], window[0..<half], result: &frameIm[0..<half])
                     vDSP.multiply(1 / norm, frameIm, result: &frameIm)

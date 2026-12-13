@@ -48,7 +48,7 @@ func tightenBass(_ channels: [[Float]], rate: Double, settings s: BassSettings) 
     let passBand = s.highpass > 0 ? band(half + 1, binHz: binHz, low: s.highpass, high: rate, edge: s.edgeHz / 2) : [Float](repeating: 1, count: half + 1)
     let staticCurve = vDSP.multiply(passBand, vDSP.add(1, vDSP.multiply(liftGain, lift)))
 
-    let frameSeconds = Double(stft.hop) / rate
+    let frameSeconds = stft.hopSeconds(rate: rate)
     let attack = 1 - exp(-frameSeconds / s.attackSeconds)
     let release = 1 - exp(-frameSeconds / s.releaseSeconds)
 
@@ -57,11 +57,9 @@ func tightenBass(_ channels: [[Float]], rate: Double, settings s: BassSettings) 
     var cutDB = 0.0
     var cuts: [Double] = []
 
-    let output = stft.run(channels, synthesize: true) { _, spectra in
+    let output = stft.process(channels) { _, spectra in
         vDSP.fill(&sum, with: 0)
-        for spectrum in spectra {
-            vDSP.add(sum, vDSP.add(vDSP.square(spectrum.re[0...half]), vDSP.square(spectrum.im[0...half])), result: &sum)
-        }
+        for spectrum in spectra { vDSP.add(sum, spectrum.power(through: half), result: &sum) }
         let hump = Double(vDSP.mean(sum[humpBins])) + 1e-20
         let reference = Double(vDSP.mean(sum[referenceBins])) + 1e-20
         let excess = 10 * log10(hump / reference) - s.humpAllowanceDB
@@ -84,32 +82,16 @@ func tightenBass(_ channels: [[Float]], rate: Double, settings s: BassSettings) 
     return (output, report)
 }
 
-enum CommandError: Error, CustomStringConvertible {
-    case usage(String)
-    case badNumber(String)
-    var description: String {
-        switch self {
-        case .usage(let text): "usage: \(text)"
-        case .badNumber(let text): "not a number: \(text)"
-        }
-    }
-}
-
-func number(_ text: String) throws(CommandError) -> Double {
-    guard let value = Double(text) else { throw .badNumber(text) }
-    return value
-}
-
 func runBass(args: [String]) throws {
-    let usage = "revival bass <in> <out.wav> [liftDB] [humpAllowanceDB] [humpMaxCutDB]"
-    guard args.count >= 2 else { throw CommandError.usage(usage) }
-    var settings = BassSettings()
-    if args.count > 2 { settings.liftDB = try number(args[2]) }
-    if args.count > 3 { settings.humpAllowanceDB = try number(args[3]) }
-    if args.count > 4 { settings.humpMaxCutDB = try number(args[4]) }
+    guard args.count >= 2 else { throw CommandError.usage("revival bass <in> <out.wav> [liftDB] [humpAllowanceDB] [humpMaxCutDB]") }
+    let defaults = BassSettings()
+    var settings = defaults
+    settings.liftDB = try number(args, 2, default: defaults.liftDB)
+    settings.humpAllowanceDB = try number(args, 3, default: defaults.humpAllowanceDB)
+    settings.humpMaxCutDB = try number(args, 4, default: defaults.humpMaxCutDB)
     var audio = try readAudio(URL(fileURLWithPath: args[0]))
-    let (channels, report) = tightenBass(audio.ch, rate: audio.rate, settings: settings)
-    audio.ch = channels
-    try writeAudio(audio, URL(fileURLWithPath: args[1]))
+    let (channels, report) = tightenBass(audio.channels, rate: audio.rate, settings: settings)
+    audio.channels = channels
+    try writeAudio(audio, to: URL(fileURLWithPath: args[1]))
     print(String(format: "hump cut: mean %.1f dB, max %.1f dB, active %.0f%% of frames", report.meanCutDB, report.maxCutDB, report.framesCut * 100))
 }

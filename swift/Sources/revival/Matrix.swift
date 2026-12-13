@@ -1,125 +1,89 @@
-import AVFoundation
 import Accelerate
 import Foundation
 
-struct Audio {
-    var ch: [[Float]]
-    let rate: Double
-    var count: Int { ch[0].count }
-    var mono: [Float] {
-        var m = [Float](repeating: 0, count: count)
-        for c in ch { vDSP.add(m, c, result: &m) }
-        vDSP.multiply(1 / Float(ch.count), m, result: &m)
-        return m
-    }
+func zeroPadded(_ x: [Float], to count: Int) -> [Float] {
+    x + [Float](repeating: 0, count: count - x.count)
 }
 
-func readAudio(_ url: URL, start: Double = 0, duration: Double? = nil) throws -> Audio {
-    let file = try AVAudioFile(forReading: url)
-    let format = file.processingFormat
-    let first = AVAudioFramePosition(max(0, start) * format.sampleRate)
-    let total = file.length - first
-    let frames = AVAudioFrameCount(duration.map { min(Int64($0 * format.sampleRate), total) } ?? total)
-    file.framePosition = first
-    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { throw CocoaError(.fileReadUnknown) }
-    try file.read(into: buffer, frameCount: frames)
-    let n = Int(buffer.frameLength)
-    let chans = (0..<Int(format.channelCount)).map { Array(UnsafeBufferPointer(start: buffer.floatChannelData![$0], count: n)) }
-    return Audio(ch: chans, rate: format.sampleRate)
-}
-
-func writeAudio(_ a: Audio, _ url: URL) throws {
-    let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: a.rate, AVNumberOfChannelsKey: a.ch.count, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true]
-    let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
-    let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(a.count))!
-    buffer.frameLength = AVAudioFrameCount(a.count)
-    for (i, c) in a.ch.enumerated() { buffer.floatChannelData![i].update(from: c, count: a.count) }
-    try file.write(from: buffer)
-}
-
-final class CFFT {
-    let n: Int
-    let fwd: vDSP.DiscreteFourierTransform<Float>
-    let inv: vDSP.DiscreteFourierTransform<Float>
-    init(log2n: Int) {
-        n = 1 << log2n
-        fwd = try! vDSP.DiscreteFourierTransform(count: n, direction: .forward, transformType: .complexComplex, ofType: Float.self)
-        inv = try! vDSP.DiscreteFourierTransform(count: n, direction: .inverse, transformType: .complexComplex, ofType: Float.self)
+func crossSpectrum(_ ar: [Float], _ ai: [Float], _ br: [Float], _ bi: [Float], phaseOnly: Bool) -> (re: [Float], im: [Float]) {
+    var re = vDSP.add(vDSP.multiply(ar, br), vDSP.multiply(ai, bi))
+    var im = vDSP.subtract(vDSP.multiply(ar, bi), vDSP.multiply(ai, br))
+    if phaseOnly {
+        let magnitude = vDSP.add(1e-12, vForce.sqrt(vDSP.add(vDSP.square(re), vDSP.square(im))))
+        re = vDSP.divide(re, magnitude)
+        im = vDSP.divide(im, magnitude)
     }
-    func run(_ re: [Float], _ im: [Float], _ ore: inout [Float], _ oim: inout [Float], inverse: Bool) {
-        (inverse ? inv : fwd).transform(inputReal: re, inputImaginary: im, outputReal: &ore, outputImaginary: &oim)
-    }
+    return (re, im)
 }
 
 func crossCorrelate(_ a: [Float], _ b: [Float], phat: Bool) -> [Float] {
-    let log2n = Int(ceil(log2(Double(a.count + b.count))))
-    let f = CFFT(log2n: log2n)
-    let n = f.n
+    let fft = ComplexFFT(log2n: Int(ceil(log2(Double(a.count + b.count)))))
+    let n = fft.count
     let zero = [Float](repeating: 0, count: n)
-    var ar = a + [Float](repeating: 0, count: n - a.count), br = b + [Float](repeating: 0, count: n - b.count)
-    var Ar = zero, Ai = zero, Br = zero, Bi = zero
-    f.run(ar, zero, &Ar, &Ai, inverse: false)
-    f.run(br, zero, &Br, &Bi, inverse: false)
-    var Cr = zero, Ci = zero
-    for k in 0..<n {
-        var re = Ar[k] * Br[k] + Ai[k] * Bi[k]
-        var im = Ar[k] * Bi[k] - Ai[k] * Br[k]
-        if phat {
-            let m = sqrt(re * re + im * im) + 1e-12
-            re /= m; im /= m
+    var ar = zero, ai = zero, br = zero, bi = zero
+    fft.forward(zeroPadded(a, to: n), zero, re: &ar, im: &ai)
+    fft.forward(zeroPadded(b, to: n), zero, re: &br, im: &bi)
+    let cross = crossSpectrum(ar, ai, br, bi, phaseOnly: phat)
+    var out = zero, scratch = zero
+    fft.inverse(cross.re, cross.im, re: &out, im: &scratch)
+    return vDSP.multiply(1 / Float(n), out)
+}
+
+enum FilterResponse {
+    case highpass, lowpass
+}
+
+struct Biquad {
+    let b: (Double, Double, Double)
+    let a: (Double, Double)
+
+    init(_ response: FilterResponse, frequency: Double, rate: Double, q: Double = 0.7071) {
+        let w = 2 * Double.pi * frequency / rate, alpha = sin(w) / (2 * q), c = cos(w)
+        let a0 = 1 + alpha
+        let numerator = switch response {
+        case .highpass: ((1 + c) / 2, -(1 + c), (1 + c) / 2)
+        case .lowpass: ((1 - c) / 2, 1 - c, (1 - c) / 2)
         }
-        Cr[k] = re; Ci[k] = im
+        b = (numerator.0 / a0, numerator.1 / a0, numerator.2 / a0)
+        a = (-2 * c / a0, (1 - alpha) / a0)
     }
-    f.run(Cr, Ci, &ar, &br, inverse: true)
-    vDSP.multiply(1 / Float(n), ar, result: &ar)
-    return ar
-}
 
-func biquad(_ x: [Float], b: [Double], a: [Double]) -> [Float] {
-    var y = [Float](repeating: 0, count: x.count)
-    var x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0
-    for i in 0..<x.count {
-        let xi = Double(x[i])
-        let yi = b[0] * xi + b[1] * x1 + b[2] * x2 - a[1] * y1 - a[2] * y2
-        x2 = x1; x1 = xi; y2 = y1; y1 = yi
-        y[i] = Float(yi)
+    func apply(_ x: [Float]) -> [Float] {
+        var y = [Float](repeating: 0, count: x.count)
+        var x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0
+        for i in x.indices {
+            let xi = Double(x[i])
+            let yi = b.0 * xi + b.1 * x1 + b.2 * x2 - a.0 * y1 - a.1 * y2
+            x2 = x1; x1 = xi; y2 = y1; y1 = yi
+            y[i] = Float(yi)
+        }
+        return y
     }
-    return y
-}
-
-func rbj(_ kind: String, f: Double, rate: Double, q: Double = 0.7071) -> ([Double], [Double]) {
-    let w = 2 * Double.pi * f / rate, alpha = sin(w) / (2 * q), c = cos(w)
-    let a0 = 1 + alpha
-    let b = kind == "hp" ? [(1 + c) / 2, -(1 + c), (1 + c) / 2] : [(1 - c) / 2, 1 - c, (1 - c) / 2]
-    return (b.map { $0 / a0 }, [1, -2 * c / a0, (1 - alpha) / a0])
 }
 
 func onsetEnvelope(_ x: [Float], rate: Double) -> [Float] {
-    var y = x
-    for (k, f) in [("hp", 200.0), ("hp", 200.0), ("lp", 4000.0), ("lp", 4000.0)] {
-        let (b, a) = rbj(k, f: f, rate: rate)
-        y = biquad(y, b: b, a: a)
-    }
+    let filters = [
+        Biquad(.highpass, frequency: 200, rate: rate), Biquad(.highpass, frequency: 200, rate: rate),
+        Biquad(.lowpass, frequency: 4000, rate: rate), Biquad(.lowpass, frequency: 4000, rate: rate),
+    ]
+    let y = filters.reduce(x) { $1.apply($0) }
     let block = Int(rate / 100)
     let m = y.count / block
-    var e = [Float](repeating: 0, count: m)
-    y.withUnsafeBufferPointer { p in
-        for i in 0..<m { e[i] = log(vDSP.meanSquare(UnsafeBufferPointer(rebasing: p[(i * block)..<((i + 1) * block)])) + 1e-9) }
-    }
+    let energy = (0..<m).map { log(vDSP.meanSquare(y[$0 * block..<($0 + 1) * block]) + 1e-9) }
     var prefix = [Float](repeating: 0, count: m + 1)
-    for i in 0..<m { prefix[i + 1] = prefix[i] + e[i] }
+    for i in 0..<m { prefix[i + 1] = prefix[i] + energy[i] }
     var d = [Float](repeating: 0, count: m)
-    var prev: Float = 0
+    var previous: Float = 0
     for i in 0..<m {
         let lo = max(0, i - 50), hi = min(m, i + 51)
-        let v = e[i] - (prefix[hi] - prefix[lo]) / Float(hi - lo)
-        d[i] = max(0, v - prev)
-        prev = v
+        let v = energy[i] - (prefix[hi] - prefix[lo]) / Float(hi - lo)
+        d[i] = max(0, v - previous)
+        previous = v
     }
     let mean = vDSP.mean(d)
     vDSP.add(-mean, d, result: &d)
-    let sd = sqrt(vDSP.meanSquare(d)) + 1e-9
-    vDSP.multiply(1 / sd, d, result: &d)
+    let deviation = sqrt(vDSP.meanSquare(d)) + 1e-9
+    vDSP.multiply(1 / deviation, d, result: &d)
     return d
 }
 
@@ -132,78 +96,70 @@ func stretch(_ e: [Float], ratio: Double) -> [Float] {
 }
 
 func locate(ref: [Float], src: [Float], rate: Double, ratioRange: ClosedRange<Double> = 0.985...1.015) -> (offset: Double, ratio: Double, score: Float) {
-    let er = onsetEnvelope(ref, rate: rate), es = onsetEnvelope(src, rate: rate)
-    func scan(_ ratios: [Double]) -> (Double, Double, Float) {
-        var best = (0.0, 1.0, -Float.infinity)
-        for r in ratios {
-            let s = stretch(es, ratio: r)
-            let c = crossCorrelate(er, s, phat: false)
-            let valid = Array(c[0..<s.count])
-            let i = vDSP.indexOfMaximum(valid).0
-            let score = valid[Int(i)] / (vDSP.meanMagnitude(valid) + 1e-9)
-            if score > best.2 { best = (Double(i) * r, r, score) }
+    let referenceEnvelope = onsetEnvelope(ref, rate: rate), sourceEnvelope = onsetEnvelope(src, rate: rate)
+    func scan(_ ratios: some Sequence<Double>) -> (offset: Double, ratio: Double, score: Float) {
+        var best = (offset: 0.0, ratio: 1.0, score: -Float.infinity)
+        for ratio in ratios {
+            let stretched = stretch(sourceEnvelope, ratio: ratio)
+            let valid = Array(crossCorrelate(referenceEnvelope, stretched, phat: false)[0..<stretched.count])
+            let (i, peak) = vDSP.indexOfMaximum(valid)
+            let score = peak / (vDSP.meanMagnitude(valid) + 1e-9)
+            if score > best.score { best = (Double(i) * ratio, ratio, score) }
         }
         return best
     }
-    let coarse = scan(Array(stride(from: ratioRange.lowerBound, through: ratioRange.upperBound, by: 0.0005)))
-    let fine = scan(Array(stride(from: coarse.1 - 0.0005, through: coarse.1 + 0.0005, by: 0.00005)))
-    return (fine.0 * rate / 100, fine.1, fine.2)
+    let coarse = scan(stride(from: ratioRange.lowerBound, through: ratioRange.upperBound, by: 0.0005))
+    let fine = scan(stride(from: coarse.ratio - 0.0005, through: coarse.ratio + 0.0005, by: 0.00005))
+    return (fine.offset * rate / 100, fine.ratio, fine.score)
 }
 
 struct DelayTrack {
-    var times: [Int]
-    var delays: [Double]
-    var confidence: [Float]
+    var times: [Int] = []
+    var delays: [Double] = []
+    var confidence: [Float] = []
+
+    mutating func append(time: Int, delay: Double, confidence value: Float) {
+        times.append(time)
+        delays.append(delay)
+        confidence.append(value)
+    }
 }
 
 func trackDelay(ref: [Float], src: [Float], offset: Double, ratio: Double, rate: Double, window: Int = 1 << 15, hop: Int = 11025, search: Int = 1500) -> DelayTrack {
-    let f = CFFT(log2n: Int(log2(Double(window))))
+    let fft = ComplexFFT(log2n: Int(log2(Double(window))))
     let n = window
-    let han = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: n, isHalfWindow: false)
+    let hann = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: n, isHalfWindow: false)
     let zero = [Float](repeating: 0, count: n)
     let loBin = Int(150 / rate * Double(n)), hiBin = Int(3500 / rate * Double(n))
-    var track = DelayTrack(times: [], delays: [], confidence: [])
+    let band = (0..<n).map { k -> Float in
+        let folded = k <= n / 2 ? k : n - k
+        return folded < loBin || folded > hiBin ? 0 : 1
+    }
+    let noiseLags = Array(stride(from: search + 200, to: n / 2, by: 7))
+    var track = DelayTrack()
+    var ar = zero, ai = zero, br = zero, bi = zero, cr = zero, ci = zero
     var t = 0
-    var Ar = zero, Ai = zero, Br = zero, Bi = zero, Cr = zero, Ci = zero, cr = zero, ci = zero
     while t + n <= ref.count {
-        let center = Double(t + n / 2)
-        let pred = offset + (ratio - 1) * center
-        let s0 = t + Int(pred.rounded())
-        if s0 < 0 || s0 + n > src.count {
-            track.times.append(t + n / 2); track.delays.append(pred); track.confidence.append(0)
-            t += hop; continue
+        defer { t += hop }
+        let predicted = offset + (ratio - 1) * Double(t + n / 2)
+        let s0 = t + Int(predicted.rounded())
+        guard s0 >= 0, s0 + n <= src.count else {
+            track.append(time: t + n / 2, delay: predicted, confidence: 0)
+            continue
         }
-        let r = vDSP.multiply(han, Array(ref[t..<(t + n)]))
-        let s = vDSP.multiply(han, Array(src[s0..<(s0 + n)]))
-        f.run(r, zero, &Ar, &Ai, inverse: false)
-        f.run(s, zero, &Br, &Bi, inverse: false)
-        for k in 0..<n {
-            let kk = k <= n / 2 ? k : n - k
-            if kk < loBin || kk > hiBin { Cr[k] = 0; Ci[k] = 0; continue }
-            let re = Ar[k] * Br[k] + Ai[k] * Bi[k]
-            let im = Ar[k] * Bi[k] - Ai[k] * Br[k]
-            let m = sqrt(re * re + im * im) + 1e-12
-            Cr[k] = re / m; Ci[k] = im / m
-        }
-        f.run(Cr, Ci, &cr, &ci, inverse: true)
-        var best = 0, bv: Float = -.infinity
-        for lag in -search...search {
-            let idx = lag >= 0 ? lag : n + lag
-            if cr[idx] > bv { bv = cr[idx]; best = lag }
-        }
-        let at = { (l: Int) -> Float in cr[l >= 0 ? l : n + l] }
+        fft.forward(vDSP.multiply(hann, ref[t..<t + n]), zero, re: &ar, im: &ai)
+        fft.forward(vDSP.multiply(hann, src[s0..<s0 + n]), zero, re: &br, im: &bi)
+        let cross = crossSpectrum(ar, ai, br, bi, phaseOnly: true)
+        fft.inverse(vDSP.multiply(cross.re, band), vDSP.multiply(cross.im, band), re: &cr, im: &ci)
+        func at(_ lag: Int) -> Float { cr[lag >= 0 ? lag : n + lag] }
+        let lags = Array(cr[(n - search)...]) + Array(cr[0...search])
+        let (peakIndex, peak) = vDSP.indexOfMaximum(lags)
+        let best = Int(peakIndex) - search
         let y0 = at(best - 1), y1 = at(best), y2 = at(best + 1)
-        let den = y0 - 2 * y1 + y2
-        let frac = den == 0 ? 0 : Double(0.5 * (y0 - y2) / den)
-        var noise: Float = 0
-        for lag in stride(from: search + 200, to: n / 2, by: 7) { noise += abs(cr[lag]) }
-        noise /= Float((n / 2 - search - 200) / 7)
-        let conf = bv / (noise + 1e-12)
-        let measured = Double(s0) - Double(t) + Double(best) + frac
-        track.times.append(t + n / 2)
-        track.delays.append(measured)
-        track.confidence.append(conf)
-        t += hop
+        let denominator = y0 - 2 * y1 + y2
+        let fraction = denominator == 0 ? 0 : Double(0.5 * (y0 - y2) / denominator)
+        let noise = noiseLags.reduce(Float(0)) { $0 + abs(cr[$1]) } / Float(noiseLags.count)
+        track.append(time: t + n / 2, delay: Double(s0 - t + best) + fraction, confidence: peak / (noise + 1e-12))
     }
     return track
 }
@@ -258,21 +214,22 @@ func sincTable(taps: Int, phases: Int) -> [[Float]] {
 func applyDelay(_ src: [Float], times: [Int], delays: [Double], count: Int, table: [[Float]]) -> [Float] {
     let taps = table[0].count, phases = table.count
     var out = [Float](repeating: 0, count: count)
-    var seg = 0
-    src.withUnsafeBufferPointer { sp in
-        for n in 0..<count {
-            while seg + 1 < times.count && times[seg + 1] <= n { seg += 1 }
-            let d: Double
-            if n <= times[0] { d = delays[0] }
-            else if seg + 1 >= times.count { d = delays[times.count - 1] }
-            else { d = delays[seg] + (delays[seg + 1] - delays[seg]) * Double(n - times[seg]) / Double(times[seg + 1] - times[seg]) }
-            let p = Double(n) + d
-            let ip = Int(floor(p))
-            let ph = min(phases - 1, Int((p - Double(ip)) * Double(phases)))
-            let base = ip - taps / 2 + 1
-            if base < 0 || base + taps > sp.count { continue }
-            out[n] = vDSP.dot(UnsafeBufferPointer(rebasing: sp[base..<(base + taps)]), table[ph])
+    var segment = 0
+    for i in 0..<count {
+        while segment + 1 < times.count && times[segment + 1] <= i { segment += 1 }
+        let delay = if i <= times[0] {
+            delays[0]
+        } else if segment + 1 >= times.count {
+            delays[times.count - 1]
+        } else {
+            delays[segment] + (delays[segment + 1] - delays[segment]) * Double(i - times[segment]) / Double(times[segment + 1] - times[segment])
         }
+        let position = Double(i) + delay
+        let whole = Int(floor(position))
+        let phase = min(phases - 1, Int((position - Double(whole)) * Double(phases)))
+        let base = whole - taps / 2 + 1
+        guard base >= 0, base + taps <= src.count else { continue }
+        out[i] = vDSP.dot(src[base..<base + taps], table[phase])
     }
     return out
 }
@@ -288,44 +245,52 @@ func validityMask(times: [Int], valid: [Bool], count: Int) -> [Bool] {
 
 struct Channel {
     let tape: Int
-    let x: [Float]
+    let samples: [Float]
     let mask: [Bool]
 }
 
 func coherentCombine(channels: [Channel], refIndex: Int, rate: Double, tau: Double, floorDB: Float) -> (direct: [Float], residual: [[Float]], snr: [Float]) {
     let log2n = 12
-    let n = 1 << log2n, hop = n / 4, bins = n / 2 + 1
-    let f = CFFT(log2n: log2n)
-    let count = channels[0].x.count
+    let fft = ComplexFFT(log2n: log2n)
+    let n = fft.count, hop = n / 4, bins = n / 2 + 1
+    let count = channels[0].samples.count
     let m = channels.count
-    let han = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: n, isHalfWindow: false)
+    let hann = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: n, isHalfWindow: false)
     let alpha = Float(exp(-Double(hop) / rate / tau))
     let bias = 0.886 * sqrt((1 - alpha) / (1 + alpha)) * 1.5
+    let floorGain = pow(10, floorDB / 20)
+    let pairs = (0..<m).map { i in
+        (0..<m).flatMap { j in
+            channels[j].tape == channels[i].tape ? [] : ((j + 1)..<m).filter { channels[$0].tape != channels[i].tape }.map { (j, $0) }
+        }
+    }
+    let zero = [Float](repeating: 0, count: n)
     var pr = [Float](repeating: 0, count: bins * m * m), pi = pr
     var direct = [Float](repeating: 0, count: count + n)
-    var resid = [[Float]](repeating: [Float](repeating: 0, count: count + n), count: m)
+    var residual = [[Float]](repeating: [Float](repeating: 0, count: count + n), count: m)
     var norm = [Float](repeating: 0, count: count + n)
-    let zero = [Float](repeating: 0, count: n)
     var xr = [[Float]](repeating: zero, count: m), xi = xr
-    var snrAcc = [Float](repeating: 0, count: bins)
-    var frames = 0
-    var pairs: [[(Int, Int)]] = []
-    for i in 0..<m {
-        var p: [(Int, Int)] = []
-        for j in 0..<m where channels[j].tape != channels[i].tape {
-            for l in (j + 1)..<m where channels[l].tape != channels[i].tape { p.append((j, l)) }
-        }
-        pairs.append(p)
-    }
-    var start = 0
-    var yr = zero, yi = zero, outR = zero, outI = zero
-    var rr = [[Float]](repeating: zero, count: m), ri = rr
+    var rr = xr, ri = xr
+    var yr = zero, yi = zero
+    var fullRe = zero, fullIm = zero, outRe = zero, outIm = zero
+    var weightRe = [Float](repeating: 0, count: m), weightIm = weightRe
+    var gains: [Float] = []
     var active = [Bool](repeating: true, count: m)
+    var snrSum = [Float](repeating: 0, count: bins)
+    var frames = 0
+
+    func synthesize(_ re: [Float], _ im: [Float], start: Int, into out: inout [Float]) {
+        for k in 0..<bins { fullRe[k] = re[k]; fullIm[k] = im[k] }
+        for k in 1..<(n / 2) { fullRe[n - k] = re[k]; fullIm[n - k] = -im[k] }
+        fft.inverse(fullRe, fullIm, re: &outRe, im: &outIm)
+        for t in 0..<n { out[start + t] += outRe[t] * hann[t] / Float(n) }
+    }
+
+    var start = 0
     while start + n <= count {
         for c in 0..<m {
             active[c] = channels[c].mask[start + n / 2]
-            let seg = vDSP.multiply(han, Array(channels[c].x[start..<(start + n)]))
-            f.run(seg, zero, &xr[c], &xi[c], inverse: false)
+            fft.forward(vDSP.multiply(hann, channels[c].samples[start..<start + n]), zero, re: &xr[c], im: &xi[c])
         }
         for k in 0..<bins {
             let base = k * m * m
@@ -338,7 +303,7 @@ func coherentCombine(channels: [Channel], refIndex: Int, rate: Double, tau: Doub
                     pi[idx] = alpha * pi[idx] + (1 - alpha) * im
                 }
             }
-            func mag(_ a: Int, _ b: Int) -> Float {
+            func coherentMagnitude(_ a: Int, _ b: Int) -> Float {
                 let (i, j) = a <= b ? (a, b) : (b, a)
                 let idx = base + i * m + j
                 let raw = sqrt(pr[idx] * pr[idx] + pi[idx] * pi[idx])
@@ -351,129 +316,125 @@ func coherentCombine(channels: [Channel], refIndex: Int, rate: Double, tau: Doub
                 let idx = base + b * m + a
                 return (pr[idx], -pi[idx])
             }
-            var num_r: Float = 0, num_i: Float = 0, den: Float = 0, sSum: Float = 0, sCount: Float = 0
-            var ar = [Float](repeating: 0, count: m), ai = ar
+            var numeratorRe: Float = 0, numeratorIm: Float = 0, denominator: Float = 0, signalSum: Float = 0, signalCount: Float = 0
+            for i in 0..<m { weightRe[i] = 0; weightIm[i] = 0 }
             for i in 0..<m where active[i] {
-                var logSum: Float = 0, cnt: Float = 0
+                var logSum: Float = 0, used: Float = 0
                 for (j, l) in pairs[i] where active[j] && active[l] && channels[j].tape != channels[l].tape {
-                    let v = mag(i, j) * mag(i, l) / (mag(j, l) + 1e-20)
-                    logSum += log(v + 1e-20); cnt += 1
+                    logSum += log(coherentMagnitude(i, j) * coherentMagnitude(i, l) / (coherentMagnitude(j, l) + 1e-20) + 1e-20)
+                    used += 1
                 }
-                let pii = pr[base + i * m + i]
-                var est: Float
-                if cnt > 0 {
-                    est = exp(logSum / cnt)
+                let own = pr[base + i * m + i]
+                let estimate: Float
+                if used > 0 {
+                    estimate = exp(logSum / used)
                 } else {
-                    var gs: [Float] = []
+                    gains.removeAll(keepingCapacity: true)
                     for j in 0..<m where active[j] && channels[j].tape != channels[i].tape {
-                        gs.append(mag(i, j) / (sqrt(pii * pr[base + j * m + j]) + 1e-20))
+                        gains.append(coherentMagnitude(i, j) / (sqrt(own * pr[base + j * m + j]) + 1e-20))
                     }
-                    guard !gs.isEmpty else { continue }
-                    gs.sort()
-                    est = pii * gs[gs.count / 2]
+                    guard !gains.isEmpty else { continue }
+                    gains.sort()
+                    estimate = own * gains[gains.count / 2]
                 }
-                let s = min(est, pii * 0.98)
-                let noise = max(pii - s, pii * 0.02) + 1e-12
-                var phr: Float = 1, phi: Float = 0
+                let signal = min(estimate, own * 0.98)
+                let noise = max(own - signal, own * 0.02) + 1e-12
+                var phaseRe: Float = 1, phaseIm: Float = 0
                 if i != refIndex {
                     let (cr, ci) = cross(refIndex, i)
-                    let mm = sqrt(cr * cr + ci * ci) + 1e-20
-                    phr = cr / mm; phi = -ci / mm
+                    let magnitude = sqrt(cr * cr + ci * ci) + 1e-20
+                    phaseRe = cr / magnitude
+                    phaseIm = -ci / magnitude
                 }
-                let amp = sqrt(s)
-                ar[i] = amp * phr; ai[i] = amp * phi
-                num_r += (ar[i] * xr[i][k] + ai[i] * xi[i][k]) / noise
-                num_i += (ar[i] * xi[i][k] - ai[i] * xr[i][k]) / noise
-                den += s / noise
-                sSum += s; sCount += 1
+                let amplitude = sqrt(signal)
+                weightRe[i] = amplitude * phaseRe
+                weightIm[i] = amplitude * phaseIm
+                numeratorRe += (weightRe[i] * xr[i][k] + weightIm[i] * xi[i][k]) / noise
+                numeratorIm += (weightRe[i] * xi[i][k] - weightIm[i] * xr[i][k]) / noise
+                denominator += signal / noise
+                signalSum += signal
+                signalCount += 1
             }
-            if den > 0 {
-                let zr = num_r / den, zi = num_i / den
-                let snr = den
-                let g = max(snr / (1 + snr), pow(10, floorDB / 20))
-                let c = sqrt(sSum / sCount) * g
-                yr[k] = c * zr; yi[k] = c * zi
-                snrAcc[k] += snr
+            if denominator > 0 {
+                let zr = numeratorRe / denominator, zi = numeratorIm / denominator
+                let snr = denominator
+                let g = max(snr / (1 + snr), floorGain)
+                let c = sqrt(signalSum / signalCount) * g
+                yr[k] = c * zr
+                yi[k] = c * zi
+                snrSum[k] += snr
                 for i in 0..<m {
-                    rr[i][k] = xr[i][k] - g * (ar[i] * zr - ai[i] * zi)
-                    ri[i][k] = xi[i][k] - g * (ar[i] * zi + ai[i] * zr)
+                    rr[i][k] = xr[i][k] - g * (weightRe[i] * zr - weightIm[i] * zi)
+                    ri[i][k] = xi[i][k] - g * (weightRe[i] * zi + weightIm[i] * zr)
                 }
             } else {
-                yr[k] = xr[refIndex][k]; yi[k] = xi[refIndex][k]
+                yr[k] = xr[refIndex][k]
+                yi[k] = xi[refIndex][k]
                 for i in 0..<m { rr[i][k] = 0; ri[i][k] = 0 }
             }
         }
-        func synth(_ re: [Float], _ im: [Float], into out: inout [Float]) {
-            var fr = zero, fi = zero
-            for k in 0..<bins { fr[k] = re[k]; fi[k] = im[k] }
-            for k in 1..<(n / 2) { fr[n - k] = re[k]; fi[n - k] = -im[k] }
-            f.run(fr, fi, &outR, &outI, inverse: true)
-            for t in 0..<n { out[start + t] += outR[t] * han[t] / Float(n) }
-        }
-        synth(yr, yi, into: &direct)
-        for i in 0..<m { synth(rr[i], ri[i], into: &resid[i]) }
-        for t in 0..<n { norm[start + t] += han[t] * han[t] }
+        synthesize(yr, yi, start: start, into: &direct)
+        for i in 0..<m { synthesize(rr[i], ri[i], start: start, into: &residual[i]) }
+        for t in 0..<n { norm[start + t] += hann[t] * hann[t] }
         frames += 1
         start += hop
     }
     for t in 0..<count where norm[t] > 1e-6 {
         direct[t] /= norm[t]
-        for i in 0..<m { resid[i][t] /= norm[t] }
+        for i in 0..<m { residual[i][t] /= norm[t] }
     }
-    return (Array(direct[0..<count]), resid.map { Array($0[0..<count]) }, snrAcc.map { $0 / Float(max(frames, 1)) })
+    return (Array(direct[0..<count]), residual.map { Array($0[0..<count]) }, snrSum.map { $0 / Float(max(frames, 1)) })
 }
 
 func runMatrix(args: [String]) throws {
+    guard args.count >= 5 else { throw CommandError.usage("revival matrix <outDir> <ref> <refStart> <seconds> <source>...") }
     let outDir = URL(fileURLWithPath: args[0])
     try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-    let refURL = URL(fileURLWithPath: args[1])
-    let refStart = Double(args[2])!
-    let dur = Double(args[3])!
-    let sources = Array(args.dropFirst(4)).map { URL(fileURLWithPath: $0) }
-    let ref = try readAudio(refURL, start: refStart, duration: dur)
+    let ref = try readAudio(URL(fileURLWithPath: args[1]), start: try number(args[2]), duration: try number(args[3]))
+    let sources = args.dropFirst(4).map { URL(fileURLWithPath: $0) }
+    let environment = ProcessInfo.processInfo.environment
+    let tau = try number(environment["MATRIX_TAU"] ?? "0.25")
+    let floorDB = Float(try number(environment["MATRIX_FLOOR"] ?? "-18"))
     let rate = ref.rate
     let refMono = ref.mono
     let table = sincTable(taps: 32, phases: 1024)
-    var channels: [Channel] = ref.ch.map { Channel(tape: 0, x: $0, mask: [Bool](repeating: true, count: ref.count)) }
-    for (si, url) in sources.enumerated() {
+    var channels = ref.channels.map { Channel(tape: 0, samples: $0, mask: [Bool](repeating: true, count: ref.frameCount)) }
+    for (index, url) in sources.enumerated() {
+        let tape = index + 1
+        let name = url.lastPathComponent
         let src = try readAudio(url)
-        let sm = src.mono
-        let (offsetD, ratio, conf) = locate(ref: refMono, src: sm, rate: rate)
-        let offset = Int(offsetD)
-        FileHandle.standardError.write(String(format: "%@: located %.2f s, ratio %.5f, score %.1f\n", url.lastPathComponent, offsetD / rate, ratio, conf).data(using: .utf8)!)
-        guard conf > 15 else { continue }
-        let track = trackDelay(ref: refMono, src: sm, offset: offsetD, ratio: ratio, rate: rate)
+        let srcMono = src.mono
+        let (offset, ratio, score) = locate(ref: refMono, src: srcMono, rate: rate)
+        printError(String(format: "%@: located %.2f s, ratio %.5f, score %.1f", name, offset / rate, ratio, score))
+        guard score > 15 else { continue }
+        let track = trackDelay(ref: refMono, src: srcMono, offset: offset, ratio: ratio, rate: rate)
         let (delays, valid) = smoothTrack(track, minConfidence: 8)
-        let validFrac = Double(valid.filter { $0 }.count) / Double(max(valid.count, 1))
-        let dMin = delays.min() ?? 0, dMax = delays.max() ?? 0
-        FileHandle.standardError.write(String(format: "%@: offset %.2f s, locate confidence %.2f, valid %.0f%%, drift %.1f..%.1f samples\n", url.lastPathComponent, Double(offset) / rate, conf, validFrac * 100, dMin - Double(offset), dMax - Double(offset)).data(using: .utf8)!)
-        guard validFrac > 0.3 else { continue }
-        let mask = validityMask(times: track.times, valid: valid, count: ref.count)
-        var csv = "t_s,delay,conf,valid\n"
-        for i in 0..<track.times.count { csv += String(format: "%.2f,%.2f,%.2f,%.1f,%d\n", Double(track.times[i]) / rate, delays[i] - Double(offset), track.delays[i] - Double(offset), track.confidence[i], valid[i] ? 1 : 0) }
-        try csv.write(to: outDir.appending(path: "track_\(si + 1).csv"), atomically: true, encoding: .utf8)
-        var aligned: [[Float]] = []
-        for c in src.ch { aligned.append(applyDelay(c, times: track.times, delays: delays, count: ref.count, table: table)) }
-        try writeAudio(Audio(ch: aligned, rate: rate), outDir.appending(path: "aligned_\(si + 1).wav"))
-        let lr = vDSP.dot(aligned[0], aligned[aligned.count - 1]) / (sqrt(vDSP.sumOfSquares(aligned[0]) * vDSP.sumOfSquares(aligned[aligned.count - 1])) + 1e-12)
-        if aligned.count == 1 || lr > 0.97 {
-            channels.append(Channel(tape: si + 1, x: vDSP.multiply(0.5, vDSP.add(aligned[0], aligned[aligned.count - 1])), mask: mask))
+        let validFraction = Double(valid.count { $0 }) / Double(max(valid.count, 1))
+        let whole = Double(Int(offset))
+        printError(String(format: "%@: offset %.2f s, locate confidence %.2f, valid %.0f%%, drift %.1f..%.1f samples", name, whole / rate, score, validFraction * 100, (delays.min() ?? 0) - whole, (delays.max() ?? 0) - whole))
+        guard validFraction > 0.3 else { continue }
+        let mask = validityMask(times: track.times, valid: valid, count: ref.frameCount)
+        let rows = track.times.indices.map { i in
+            String(format: "%.2f,%.2f,%.2f,%.1f,%d", Double(track.times[i]) / rate, delays[i] - whole, track.delays[i] - whole, track.confidence[i], valid[i] ? 1 : 0)
+        }
+        try (["t_s,delay,raw_delay,conf,valid"] + rows).joined(separator: "\n").write(to: outDir.appending(path: "track_\(tape).csv"), atomically: true, encoding: .utf8)
+        let aligned = src.channels.map { applyDelay($0, times: track.times, delays: delays, count: ref.frameCount, table: table) }
+        try writeAudio(Audio(channels: aligned, rate: rate), to: outDir.appending(path: "aligned_\(tape).wav"))
+        guard let first = aligned.first, let last = aligned.last else { continue }
+        let correlation = vDSP.dot(first, last) / (sqrt(vDSP.sumOfSquares(first) * vDSP.sumOfSquares(last)) + 1e-12)
+        if aligned.count == 1 || correlation > 0.97 {
+            channels.append(Channel(tape: tape, samples: vDSP.multiply(0.5, vDSP.add(first, last)), mask: mask))
         } else {
-            for c in aligned { channels.append(Channel(tape: si + 1, x: c, mask: mask)) }
+            channels += aligned.map { Channel(tape: tape, samples: $0, mask: mask) }
         }
     }
-    let env = ProcessInfo.processInfo.environment
-    let tau = Double(env["MATRIX_TAU"] ?? "0.25")!
-    let floorDB = Float(env["MATRIX_FLOOR"] ?? "-18")!
     let (direct, residual, snr) = coherentCombine(channels: channels, refIndex: 0, rate: rate, tau: tau, floorDB: floorDB)
-    try writeAudio(Audio(ch: [direct, direct], rate: rate), outDir.appending(path: "direct.wav"))
-    try writeAudio(Audio(ch: [residual[0], residual[1]], rate: rate), outDir.appending(path: "room.wav"))
-    var line = "mean coherent SNR by band (dB):"
+    try writeAudio(Audio(channels: [direct, direct], rate: rate), to: outDir.appending(path: "direct.wav"))
+    try writeAudio(Audio(channels: Array(residual.prefix(2)), rate: rate), to: outDir.appending(path: "room.wav"))
     let binHz = rate / 4096
-    for (lo, hi) in [(60.0, 250.0), (250, 1000), (1000, 2500), (2500, 4500), (4500, 8000), (8000, 16000)] {
-        let a = Int(lo / binHz), b = Int(hi / binHz)
-        line += String(format: " %.0f-%.0f:%.1f", lo, hi, 10 * log10(vDSP.mean(Array(snr[a..<b])) + 1e-9))
+    let bands = [(60.0, 250.0), (250, 1000), (1000, 2500), (2500, 4500), (4500, 8000), (8000, 16000)].map { lo, hi in
+        String(format: " %.0f-%.0f:%.1f", lo, hi, 10 * log10(vDSP.mean(snr[Int(lo / binHz)..<Int(hi / binHz)]) + 1e-9))
     }
-    print(line)
+    print("mean coherent SNR by band (dB):" + bands.joined())
     print("channels: \(channels.count) from \(Set(channels.map(\.tape)).count) tapes")
 }

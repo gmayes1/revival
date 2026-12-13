@@ -2,10 +2,31 @@ import AVFoundation
 import Foundation
 
 struct EQBand: Codable {
-    let type: String
-    let f: Float
-    let g: Float?
-    let bw: Float?
+    enum Kind: String, Codable {
+        case parametric, highpass, lowpass, lowshelf, highshelf
+
+        var filterType: AVAudioUnitEQFilterType {
+            switch self {
+            case .parametric: .parametric
+            case .highpass: .highPass
+            case .lowpass: .lowPass
+            case .lowshelf: .lowShelf
+            case .highshelf: .highShelf
+            }
+        }
+    }
+
+    let kind: Kind
+    let frequency: Float
+    let gain: Float?
+    let bandwidth: Float?
+
+    enum CodingKeys: String, CodingKey {
+        case kind = "type"
+        case frequency = "f"
+        case gain = "g"
+        case bandwidth = "bw"
+    }
 }
 
 struct StemSpec: Codable {
@@ -21,33 +42,47 @@ struct MixSpec: Codable {
     let out: String
 }
 
+enum MixError: Error, CustomStringConvertible {
+    case noStems
+    case renderFailed(AVAudioEngineManualRenderingStatus)
+
+    var description: String {
+        switch self {
+        case .noStems: "the mix spec lists no stems"
+        case .renderFailed(let status): "offline render stopped with status \(status.rawValue)"
+        }
+    }
+}
+
 func makeEQ(_ bands: [EQBand]) -> AVAudioUnitEQ {
     let eq = AVAudioUnitEQ(numberOfBands: max(1, bands.count))
-    for (i, b) in bands.enumerated() {
-        let p = eq.bands[i]
-        p.frequency = b.f
-        p.gain = b.g ?? 0
-        p.bandwidth = b.bw ?? 1
-        p.bypass = false
-        switch b.type {
-        case "highpass": p.filterType = .highPass
-        case "lowpass": p.filterType = .lowPass
-        case "lowshelf": p.filterType = .lowShelf
-        case "highshelf": p.filterType = .highShelf
-        default: p.filterType = .parametric
-        }
+    for (parameters, band) in zip(eq.bands, bands) {
+        parameters.filterType = band.kind.filterType
+        parameters.frequency = band.frequency
+        parameters.gain = band.gain ?? 0
+        parameters.bandwidth = band.bandwidth ?? 1
+        parameters.bypass = false
     }
     if bands.isEmpty { eq.bands[0].bypass = true }
     return eq
 }
 
+func makePeakLimiter() -> AVAudioUnitEffect {
+    AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
+        componentType: kAudioUnitType_Effect,
+        componentSubType: kAudioUnitSubType_PeakLimiter,
+        componentManufacturer: kAudioUnitManufacturer_Apple,
+        componentFlags: 0,
+        componentFlagsMask: 0))
+}
+
 func renderMix(specURL: URL) throws {
     let spec = try JSONDecoder().decode(MixSpec.self, from: Data(contentsOf: specURL))
     let base = specURL.deletingLastPathComponent()
-    let engine = AVAudioEngine()
     let files = try spec.stems.map { try AVAudioFile(forReading: base.appending(path: $0.file)) }
-    let format = files[0].processingFormat
-    let frames = files.map(\.length).max()!
+    guard let format = files.first?.processingFormat, let frames = files.map(\.length).max() else { throw MixError.noStems }
+
+    let engine = AVAudioEngine()
     try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
     let bus = AVAudioMixerNode()
     engine.attach(bus)
@@ -68,22 +103,27 @@ func renderMix(specURL: URL) throws {
     try engine.connectNode(bus, to: masterEQ, format: format)
     var last: AVAudioNode = masterEQ
     if spec.limiter {
-        let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter, componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
+        let limiter = makePeakLimiter()
         engine.attach(limiter)
         try engine.connectNode(masterEQ, to: limiter, format: format)
         last = limiter
     }
     try engine.connectNode(last, to: engine.mainMixerNode, format: format)
     try engine.start()
+    defer { engine.stop() }
     for player in players { try player.playAudio() }
-    let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: format.sampleRate, AVNumberOfChannelsKey: format.channelCount, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true]
-    let out = try AVAudioFile(forWriting: base.appending(path: spec.out), settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
-    let buffer = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: engine.manualRenderingMaximumFrameCount)!
+
+    let out = try createFloatFile(base.appending(path: spec.out), rate: format.sampleRate, channels: Int(format.channelCount))
+    let buffer = try makeBuffer(engine.manualRenderingFormat, frames: engine.manualRenderingMaximumFrameCount)
     while engine.manualRenderingSampleTime < frames {
-        let n = min(AVAudioFrameCount(frames - engine.manualRenderingSampleTime), buffer.frameCapacity)
-        let status = try engine.renderOffline(n, to: buffer)
-        guard status == .success else { break }
+        let count = min(AVAudioFrameCount(frames - engine.manualRenderingSampleTime), buffer.frameCapacity)
+        let status = try engine.renderOffline(count, to: buffer)
+        guard status == .success else { throw MixError.renderFailed(status) }
         try out.write(from: buffer)
     }
-    engine.stop()
+}
+
+func runMix(args: [String]) throws {
+    guard let path = args.first else { throw CommandError.usage("revival mix <spec.json>") }
+    try renderMix(specURL: URL(fileURLWithPath: path))
 }
