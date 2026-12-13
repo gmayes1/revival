@@ -63,3 +63,19 @@ There is no clean reference for this show, so "best" is decided by fixed criteri
 - `revival visualize ... --title T [--part P]` now plans each song from MusicUnderstanding: restorations at section starts (gaps over 32 s split at the phrase nearest the middle, an opening over 16 s split the same way, sections under 8 s apart merged), tape returns at the phrase start before each restoration, the stem view in the first restored stretch from the third on that lasts 10 s, and the camera path retimed so its stem-view shot lands there. On St. Stephen this reproduces the hand-picked switch times exactly.
 - All seven other songs rendered as 120 s from the start of each track (10 s pre-roll; Dark Star 1 padded). Every tape return is a phrase start. Track starts in the corrected medley: 0, 596.16, 984.44, 1380.39, 1558.23, 1739.30, 2112.56, 2388.07 s (source lengths x 0.991259).
 - Structure analysis was not repeatable once: I Know You Rider's sections changed between the first and later runs; the render used the later, repeatable result.
+
+## Sync of the video to the music (2026-12-13)
+
+Measured on St. Stephen before the fix:
+
+- The white line was off screen in 19.5% of frames (13.8–21.3 s, 52.2–52.7 s, 63.8–72.8 s, 107.1–113.4 s), so three tape/restoration switches (67.18, 72.50, 110.62 s) happened out of view. Camera keys with the eye past the playhead caused it.
+- Flashes followed a quarter-note grid: 60% landed within 30 ms of a drum hit, and 80% of drum hits got none.
+- Terrain, MetalFX and container timing were already in sync (lag 0 frames).
+
+Changes:
+
+- `keepingPlayheadInView` moves any camera key back until at least 60% of the line is in frame and adds keys where a swing would lose it. Off screen: 19.5% to 0% on all eight songs (`revival syncreport`).
+- Pulses and ripples come from spectral-flux onsets of the audio being played (`revival onsets`; n = 1024, hop 128, 30 Hz–9 kHz, rolling-median threshold, 90 ms minimum gap, +8 ms calibration), accented on bars. On synthetic clicks the timing error is within 1.6 ms.
+- End to end on the delivered St. Stephen file, the correlation between brightness rises and audio attacks went from 0.21 to 0.34 at the line and 0.20 to 0.39 for the whole frame, peak still at lag 0.
+
+MusicUnderstanding's rhythm and structure results vary a little between runs, so camera retiming and bar accents can shift by a few milliseconds from one render to the next; onsets are repeatable.
