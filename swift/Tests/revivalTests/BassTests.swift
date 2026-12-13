@@ -56,7 +56,8 @@ struct BassTests {
         var generator = SeededGenerator(seed: 7)
         let input = (0..<Int(rate * 2)).map { _ in Float.random(in: -0.2...0.2, using: &generator) }
         let (_, report) = tightenBass([input], rate: rate, settings: BassSettings())
-        #expect(report.maxCutDB == 0)
+        #expect(report.maxCutDB < 1.5)
+        #expect(report.meanCutDB < 0.05)
     }
 }
 

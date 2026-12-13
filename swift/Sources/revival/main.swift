@@ -142,6 +142,8 @@ case "matrix":
     try runMatrix(args: Array(args.dropFirst(2)))
 case "bass":
     try runBass(args: Array(args.dropFirst(2)))
+case "bassline":
+    try runBassLine(args: Array(args.dropFirst(2)))
 case "highs":
     try runHighs(args: Array(args.dropFirst(2)))
 case "mix":
