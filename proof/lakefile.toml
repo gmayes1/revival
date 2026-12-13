@@ -1,0 +1,5 @@
+name = "revival-proof"
+defaultTargets = ["Revival"]
+
+[[lean_lib]]
+name = "Revival"
