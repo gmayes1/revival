@@ -42,3 +42,19 @@ There is no clean reference for this show, so "best" is decided by fixed criteri
 - Amendment 2 (Mayes, after the gate results): the blind test includes all six candidates, not only the strict gate survivor. Gate misses were 0.06-0.17 LU loudness and single 400 ms blocks at 1.07 and 1.24 dB gain reduction.
 - Decision (Mayes, 2026-12-12): skip the blind test; ship no added bass line, vocals +2. Full show rendered to out/ (null against the verified candidate render: identical).
 - Decision changed (Mayes, 2026-12-12): ship bass line +6 (stem at 0 dB, ft_other's EQ), vocals +2. scripts_fullmix.sh now builds the bass line from ft_bass+ft_other+ft_residual. Render: -16.06 LUFS, -1.00 dBTP, max 400 ms gain reduction 0.72 dB (passes every gate); nulls to -131 dB against the candidate render.
+
+## Cooper top-end splice (2026-12-13)
+- Measured on St. Stephen (Lee 1729.3 s + 140 s). Cooper's band holds to about 6.5 kHz and is noise above 7.5 kHz, like Lee's. The extra is roughly 4.5–7 kHz.
+- `revival align`: 1500–4000 Hz log-energy envelope, 30 ms smoothing, 400 ms baseline removed, 1 ms blocks (44 samples). Window 10 s, hop 0.5 s, NCC search ±200 ms then ±40 ms on the warped result. Cooper drifts 4–45 ms against Lee over 140 s (wow). Coverage 80.7%. Residual by the tracker's own measure: median 1.15 ms, 90th 3.1 ms.
+- `revival splice`: Cooper (crowd model removed) replaces 3.9–7.8 kHz with power-complementary sine ramps. The gain is matched in the 3.9–4.7 kHz seam over 4 s windows and held within ±6 dB of the clip median, because the crowd model empties Cooper's highs during applause.
+- Level-matched after the full chain, against Lee's own highs EQ'd to the same long-term spectrum (`revival matchhighs`), the modulation depth is a tie: 4–5 / 5–6 / 6–7 kHz are 16.7 / 16.4 / 15.5 dB (Lee EQ) vs 14.5 / 16.1 / 16.5 dB (splice). No measured advantage. The choice is by ear.
+- The separators react to the new highs. Splice vs current below 3.5 kHz after the chain differs at −23.4 dB.
+- Decision (Mayes, 2026-12-13, by ear on the level-matched 45–75 s clips): the current chain wins. The Lee-EQ control sounds hissy; the Cooper splice sounds hollow next to it. Cooper stays a reference only, and the release and lineage card are unchanged.
+
+## St. Stephen key and phrases (2026-12-13, `revival key`, proved in proof/Revival/Key.lean and Phrase.lean)
+- MusicUnderstanding: E major over the whole 120 s clip (it only offers major and minor).
+- Tracked bass (salience-weighted): E 44%, A 30%, D 12%, D# 1%. The roots are I, IV and bVII of E.
+- Chroma of the music stem: the best of the 12 diatonic collections is A major's notes, which are E Mixolydian (679‰ in scale vs 652‰ for E major). It is a small margin; the bass playing D, not D#, carries the Mixolydian call. Dark Star's tracked bass fits A Mixolydian instead.
+- Beats: about 125 BPM before 24.33 s and about 88 BPM after it, by the analyser's beat spacing.
+- All nine restoration points are Apple phrase starts, and eight are section starts (40.58 s is phrase-only). Two of the eight tape returns (35.17, 51.08 s) are phrase starts; the rest fall one bar into a two-bar phrase.
+- 2026-12-13: tape returns moved to the Apple phrase start before each restoration (22.49, 35.17, 51.08, 61.85, 72.50, 83.62, 94.58, 105.28 s), so each section plays one phrase of tape then one restored. Tape now plays 45.4 s of 120 (was 33.9 s). Restoration switch times unchanged. Proved in proof/Revival/Phrase.lean.
