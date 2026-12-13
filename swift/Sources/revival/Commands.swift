@@ -37,7 +37,7 @@ let commandSummary = """
     revival bass <in> <out.wav> [liftDB] [humpAllowanceDB] [humpMaxCutDB]
     revival bassline <in> <bass.wav> <rest.wav> [track.csv] [use-track.csv]
     revival highs <in> <out.wav> [amountDB] [extraTiltDBPerOctave] [crossoverHz]
-    revival master <in> <out.flac|out.wav> [targetLUFS] [peakDBFS]
+    revival master <in> <out.flac|out.wav> [targetLUFS] [truePeakDBTP]
     """
 
 func runCommand(_ args: [String]) async throws {

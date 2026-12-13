@@ -32,10 +32,20 @@ struct MasterTests {
 
     @Test func `master meets the loudness target and the peak ceiling`() async throws {
         let audio = noise(seconds: 30, level: 0.9, seed: 34)
-        let (output, _) = try await master(audio, targetLUFS: -16, peakDBFS: -1)
+        let (output, _) = try await master(audio, targetLUFS: -16, peakDBTP: -1)
         let measured = try await measureLoudness(output)
-        #expect(measured.samplePeak <= -1 + 1e-3)
+        #expect(measured.truePeak <= -1 + 1e-3)
+        #expect(measured.samplePeak <= measured.truePeak)
         #expect(measured.integrated <= -16 + 0.05)
-        #expect(measured.integrated > -16 - 0.05 || measured.samplePeak > -1 - 0.01)
+        #expect(measured.integrated > -16 - 0.05 || measured.truePeak > -1 - 0.01)
+    }
+
+    @Test func `true peak reads the analytic peak or slightly above`() {
+        let quarterRate = (0..<4410).map { Float(sin(Double.pi / 2 * Double($0) + .pi / 4)) }
+        #expect(abs(20 * log10(Double(vDSP.maximumMagnitude(quarterRate))) - -3.01) < 0.01)
+        #expect((-0.01...0.15).contains(truePeak([quarterRate])))
+        let step = 2 * Double.pi * 5000 / rate
+        let fiveKilohertz = (0..<44100).map { Float(sin(step * (Double($0) + 0.5))) }
+        #expect((-0.01...0.05).contains(truePeak([fiveKilohertz])))
     }
 }

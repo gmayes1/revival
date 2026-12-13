@@ -6,11 +6,32 @@ import Synchronization
 struct Loudness {
     let integrated: Double
     let samplePeak: Double
+    let truePeak: Double
     let momentary: [(seconds: Double, lufs: Double)]
 
     func integrated(from start: Double, to end: Double) -> Double {
         gatedLoudness(momentary.filter { $0.seconds > start && $0.seconds <= end }.map(\.lufs))
     }
+}
+
+func truePeak(_ channels: [[Float]], taps: Int = 49, factor: Int = 4) -> Double {
+    var phases = [[Float]](repeating: [], count: factor)
+    for j in 0..<taps {
+        let x: Double = (Double(j) - Double(taps - 1) / 2) * Double.pi / Double(factor)
+        let sinc: Double = x == 0 ? 1 : sin(x) / x
+        let window: Double = 0.5 * (1 - cos(2 * Double.pi * Double(j) / Double(taps - 1)))
+        let c = sinc * window
+        if abs(c) > 1e-9 { phases[j % factor].append(Float(c)) }
+    }
+    var peak: Float = 0
+    for channel in channels {
+        for phase in phases {
+            let zeros = [Float](repeating: 0, count: phase.count - 1)
+            let padded: [Float] = zeros + channel + zeros
+            peak = max(peak, vDSP.maximumMagnitude(vDSP.convolve(padded, withKernel: phase)))
+        }
+    }
+    return 20 * log10(Double(peak))
 }
 
 func gatedLoudness(_ blocks: [Double]) -> Double {
@@ -74,6 +95,7 @@ func measureLoudness(_ audio: Audio) async throws -> Loudness {
     return Loudness(
         integrated: Double(result.integrated.value),
         samplePeak: 20 * log10(Double(peak)),
+        truePeak: truePeak(audio.channels),
         momentary: result.momentary.map { ($0.time.seconds, Double($0.value)) })
 }
 
@@ -116,25 +138,25 @@ func peakLimit(_ audio: Audio, gainDB: Double) throws -> Audio {
     return Audio(channels: channels, rate: audio.rate)
 }
 
-func master(_ input: Audio, targetLUFS: Double, peakDBFS: Double) async throws -> (audio: Audio, preGainDB: Double) {
+func master(_ input: Audio, targetLUFS: Double, peakDBTP: Double) async throws -> (audio: Audio, preGainDB: Double) {
     let before = try await measureLoudness(input)
     let preGain = targetLUFS - before.integrated + 1
     let limited = try peakLimit(input, gainDB: preGain)
     let after = try await measureLoudness(limited)
-    let scale = Float(min(pow(10, (targetLUFS - after.integrated) / 20), pow(10, (peakDBFS - after.samplePeak) / 20)))
+    let scale = Float(min(pow(10, (targetLUFS - after.integrated) / 20), pow(10, (peakDBTP - after.truePeak) / 20)))
     return (Audio(channels: limited.channels.map { vDSP.multiply(scale, $0) }, rate: input.rate), preGain)
 }
 
 func runMaster(args: [String]) async throws {
-    guard args.count >= 2 else { throw CommandError.usage("revival master <in> <out.flac|out.wav> [targetLUFS] [peakDBFS]") }
+    guard args.count >= 2 else { throw CommandError.usage("revival master <in> <out.flac|out.wav> [targetLUFS] [truePeakDBTP]") }
     let target = try number(args, 2, default: -16)
     let peak = try number(args, 3, default: -1)
-    let (output, preGain) = try await master(try readAudio(URL(fileURLWithPath: args[0])), targetLUFS: target, peakDBFS: peak)
+    let (output, preGain) = try await master(try readAudio(URL(fileURLWithPath: args[0])), targetLUFS: target, peakDBTP: peak)
     try writeAudio(output, to: URL(fileURLWithPath: args[1]))
     let result = try await measureLoudness(output)
     let minutes = stride(from: 0.0, to: Double(output.frameCount) / output.rate - 60, by: 60).map {
         String(format: "%.0f", result.integrated(from: $0, to: $0 + 60))
     }
-    print(String(format: "%@: %.1f LUFS, sample peak %.1f dBFS, pre-gain %+.2f dB", URL(fileURLWithPath: args[1]).lastPathComponent, result.integrated, result.samplePeak, preGain))
+    print(String(format: "%@: %.1f LUFS, true peak %.2f dBTP, sample peak %.2f dBFS, pre-gain %+.2f dB", URL(fileURLWithPath: args[1]).lastPathComponent, result.integrated, result.truePeak, result.samplePeak, preGain))
     print("  per-minute LUFS " + minutes.joined(separator: " "))
 }
