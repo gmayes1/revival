@@ -51,21 +51,43 @@ func readAudio(_ url: URL, start: Double = 0, duration: Double? = nil) throws ->
     let format = file.processingFormat
     let first = AVAudioFramePosition(max(0, start) * format.sampleRate)
     let available = max(0, file.length - first)
-    let frames = AVAudioFrameCount(duration.map { min(Int64($0 * format.sampleRate), available) } ?? available)
+    let total = Int(duration.map { min(Int64($0 * format.sampleRate), available) } ?? available)
     file.framePosition = first
-    let buffer = try makeBuffer(format, frames: frames)
-    try file.read(into: buffer, frameCount: frames)
-    guard let data = buffer.floatChannelData else { throw AudioError.notFloat(url) }
-    let count = Int(buffer.frameLength)
-    let channels = (0..<Int(format.channelCount)).map { Array(UnsafeBufferPointer(start: data[$0], count: count)) }
+    let chunk = try makeBuffer(format, frames: AVAudioFrameCount(min(max(total, 1), 1 << 20)))
+    var channels = [[Float]](repeating: [], count: Int(format.channelCount))
+    for c in channels.indices { channels[c].reserveCapacity(total) }
+    var remaining = total
+    while remaining > 0 {
+        try file.read(into: chunk, frameCount: AVAudioFrameCount(min(remaining, Int(chunk.frameCapacity))))
+        guard chunk.frameLength > 0 else { break }
+        let copy = AVReadOnlyAudioPCMBuffer(copying: chunk)
+        for c in channels.indices {
+            guard case .float(let samples) = copy.channelData(c) else { throw AudioError.notFloat(url) }
+            channels[c].append(addingCapacity: samples.count) { out in
+                for i in samples.indices { out.append(samples[i]) }
+            }
+        }
+        remaining -= Int(chunk.frameLength)
+    }
     return Audio(channels: channels, rate: format.sampleRate)
+}
+
+func fill(_ buffer: AVAudioPCMBuffer, with channels: [[Float]], source url: URL) throws(AudioError) {
+    let frames = channels.first?.count ?? 0
+    buffer.frameLength = AVAudioFrameCount(frames)
+    for (c, samples) in channels.enumerated() {
+        switch buffer.mutableChannelData(c) {
+        case .float(var span):
+            for i in span.indices { span[i] = samples[i] }
+        default:
+            throw .notFloat(url)
+        }
+    }
 }
 
 func writeAudio(_ audio: Audio, to url: URL) throws {
     let file = try createFloatFile(url, rate: audio.rate, channels: audio.channels.count)
     let buffer = try makeBuffer(file.processingFormat, frames: AVAudioFrameCount(audio.frameCount))
-    buffer.frameLength = AVAudioFrameCount(audio.frameCount)
-    guard let data = buffer.floatChannelData else { throw AudioError.notFloat(url) }
-    for (i, channel) in audio.channels.enumerated() { data[i].update(from: channel, count: audio.frameCount) }
+    try fill(buffer, with: audio.channels, source: url)
     try file.write(from: buffer)
 }

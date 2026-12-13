@@ -40,10 +40,10 @@ struct Spectrum {
         let n = re.count, half = n / 2
         im[0] = 0
         im[half] = 0
-        for k in 1..<half {
-            re[n - k] = re[k]
-            im[n - k] = -im[k]
-        }
+        re.replaceSubrange((half + 1)..<n, with: re[1..<half])
+        im.replaceSubrange((half + 1)..<n, with: vDSP.negative(im[1..<half]))
+        vDSP.reverse(&re[(half + 1)..<n])
+        vDSP.reverse(&im[(half + 1)..<n])
     }
 }
 

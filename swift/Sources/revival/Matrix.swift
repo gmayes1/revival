@@ -249,125 +249,171 @@ struct Channel {
     let mask: [Bool]
 }
 
+private struct CrossSpectra {
+    let count: Int
+    let bins: Int
+    var re: [[Float]]
+    var im: [[Float]]
+
+    init(count: Int, bins: Int) {
+        self.count = count
+        self.bins = bins
+        re = [[Float]](repeating: [Float](repeating: 0, count: bins), count: count * count)
+        im = re
+    }
+
+    func power(_ i: Int) -> [Float] { re[i * count + i] }
+
+    func cross(_ a: Int, _ b: Int) -> (re: [Float], im: [Float]) {
+        a <= b ? (re[a * count + b], im[a * count + b]) : (re[b * count + a], vDSP.negative(im[b * count + a]))
+    }
+
+    mutating func update(_ xr: [[Float]], _ xi: [[Float]], alpha: Float) {
+        for i in 0..<count {
+            for j in i..<count {
+                let frameRe = vDSP.add(vDSP.multiply(xr[i][0..<bins], xr[j][0..<bins]), vDSP.multiply(xi[i][0..<bins], xi[j][0..<bins]))
+                let frameIm = vDSP.subtract(vDSP.multiply(xi[i][0..<bins], xr[j][0..<bins]), vDSP.multiply(xr[i][0..<bins], xi[j][0..<bins]))
+                let k = i * count + j
+                re[k] = vDSP.add(vDSP.multiply(alpha, re[k]), vDSP.multiply(1 - alpha, frameRe))
+                im[k] = vDSP.add(vDSP.multiply(alpha, im[k]), vDSP.multiply(1 - alpha, frameIm))
+            }
+        }
+    }
+
+    func coherentMagnitude(_ a: Int, _ b: Int, bias: Float) -> [Float] {
+        let (i, j) = a <= b ? (a, b) : (b, a)
+        let k = i * count + j
+        let raw = vForce.sqrt(vDSP.add(vDSP.square(re[k]), vDSP.square(im[k])))
+        let scale = vDSP.add(1e-20, vForce.sqrt(vDSP.multiply(power(i), power(j))))
+        let excess = vDSP.add(-bias, vDSP.divide(raw, scale))
+        let gamma = vDSP.threshold(vDSP.divide(excess, [Float](repeating: 1 - bias, count: bins)), to: 0, with: .zeroFill)
+        return vDSP.add(vDSP.multiply(gamma, scale), vDSP.multiply(1e-20, scale))
+    }
+}
+
+private func median(_ columns: [[Float]]) -> [Float] {
+    var sorted = columns
+    for pass in 0..<sorted.count {
+        for k in 0..<(sorted.count - 1 - pass) {
+            let low = vDSP.minimum(sorted[k], sorted[k + 1])
+            sorted[k + 1] = vDSP.maximum(sorted[k], sorted[k + 1])
+            sorted[k] = low
+        }
+    }
+    return sorted[sorted.count / 2]
+}
+
 func coherentCombine(channels: [Channel], refIndex: Int, rate: Double, tau: Double, floorDB: Float) -> (direct: [Float], residual: [[Float]], snr: [Float]) {
-    let log2n = 12
-    let fft = ComplexFFT(log2n: log2n)
-    let n = fft.count, hop = n / 4, bins = n / 2 + 1
+    let fft = ComplexFFT(log2n: 12)
+    let n = fft.count, hop = n / 4, half = n / 2, bins = half + 1
     let count = channels[0].samples.count
     let m = channels.count
     let hann = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: n, isHalfWindow: false)
+    let hannSquared = vDSP.square(hann)
+    let size = [Float](repeating: Float(n), count: n)
     let alpha = Float(exp(-Double(hop) / rate / tau))
     let bias = 0.886 * sqrt((1 - alpha) / (1 + alpha)) * 1.5
-    let floorGain = pow(10, floorDB / 20)
+    let floorGain = [Float](repeating: pow(10, floorDB / 20), count: bins)
     let pairs = (0..<m).map { i in
         (0..<m).flatMap { j in
             channels[j].tape == channels[i].tape ? [] : ((j + 1)..<m).filter { channels[$0].tape != channels[i].tape }.map { (j, $0) }
         }
     }
     let zero = [Float](repeating: 0, count: n)
-    var pr = [Float](repeating: 0, count: bins * m * m), pi = pr
+    let zeroBins = [Float](repeating: 0, count: bins)
+    var spectra = CrossSpectra(count: m, bins: bins)
     var direct = [Float](repeating: 0, count: count + n)
     var residual = [[Float]](repeating: [Float](repeating: 0, count: count + n), count: m)
     var norm = [Float](repeating: 0, count: count + n)
     var xr = [[Float]](repeating: zero, count: m), xi = xr
-    var rr = xr, ri = xr
-    var yr = zero, yi = zero
     var fullRe = zero, fullIm = zero, outRe = zero, outIm = zero
-    var weightRe = [Float](repeating: 0, count: m), weightIm = weightRe
-    var gains: [Float] = []
-    var active = [Bool](repeating: true, count: m)
-    var snrSum = [Float](repeating: 0, count: bins)
+    var snrSum = zeroBins
     var frames = 0
 
     func synthesize(_ re: [Float], _ im: [Float], start: Int, into out: inout [Float]) {
-        for k in 0..<bins { fullRe[k] = re[k]; fullIm[k] = im[k] }
-        for k in 1..<(n / 2) { fullRe[n - k] = re[k]; fullIm[n - k] = -im[k] }
+        fullRe.replaceSubrange(0..<bins, with: re[0..<bins])
+        fullIm.replaceSubrange(0..<bins, with: im[0..<bins])
+        fullRe.replaceSubrange((half + 1)..<n, with: re[1..<half])
+        fullIm.replaceSubrange((half + 1)..<n, with: vDSP.negative(im[1..<half]))
+        vDSP.reverse(&fullRe[(half + 1)..<n])
+        vDSP.reverse(&fullIm[(half + 1)..<n])
         fft.inverse(fullRe, fullIm, re: &outRe, im: &outIm)
-        for t in 0..<n { out[start + t] += outRe[t] * hann[t] / Float(n) }
+        let previous = Array(out[start..<start + n])
+        vDSP.add(previous, vDSP.divide(vDSP.multiply(outRe, hann), size), result: &out[start..<start + n])
     }
 
     var start = 0
     while start + n <= count {
+        let active = channels.map { $0.mask[start + n / 2] }
         for c in 0..<m {
-            active[c] = channels[c].mask[start + n / 2]
             fft.forward(vDSP.multiply(hann, channels[c].samples[start..<start + n]), zero, re: &xr[c], im: &xi[c])
         }
-        for k in 0..<bins {
-            let base = k * m * m
-            for i in 0..<m {
-                for j in i..<m {
-                    let re = xr[i][k] * xr[j][k] + xi[i][k] * xi[j][k]
-                    let im = xi[i][k] * xr[j][k] - xr[i][k] * xi[j][k]
-                    let idx = base + i * m + j
-                    pr[idx] = alpha * pr[idx] + (1 - alpha) * re
-                    pi[idx] = alpha * pi[idx] + (1 - alpha) * im
+        spectra.update(xr, xi, alpha: alpha)
+        var coherent: [Int: [Float]] = [:]
+        func magnitude(_ a: Int, _ b: Int) -> [Float] {
+            let key = min(a, b) * m + max(a, b)
+            if let cached = coherent[key] { return cached }
+            let value = spectra.coherentMagnitude(a, b, bias: bias)
+            coherent[key] = value
+            return value
+        }
+
+        var numeratorRe = zeroBins, numeratorIm = zeroBins, denominator = zeroBins, signalSum = zeroBins
+        var signalCount = 0
+        var weightRe = [[Float]](repeating: zeroBins, count: m), weightIm = weightRe
+        for i in 0..<m where active[i] {
+            let own = spectra.power(i)
+            let usable = pairs[i].filter { j, l in active[j] && active[l] && channels[j].tape != channels[l].tape }
+            let estimate: [Float]
+            if !usable.isEmpty {
+                var logSum = zeroBins
+                for (j, l) in usable {
+                    let ratio = vDSP.divide(vDSP.multiply(magnitude(i, j), magnitude(i, l)), vDSP.add(1e-20, magnitude(j, l)))
+                    logSum = vDSP.add(logSum, vForce.log(vDSP.add(1e-20, ratio)))
                 }
-            }
-            func coherentMagnitude(_ a: Int, _ b: Int) -> Float {
-                let (i, j) = a <= b ? (a, b) : (b, a)
-                let idx = base + i * m + j
-                let raw = sqrt(pr[idx] * pr[idx] + pi[idx] * pi[idx])
-                let scale = sqrt(pr[base + i * m + i] * pr[base + j * m + j]) + 1e-20
-                let gamma = max(0, (raw / scale - bias) / (1 - bias))
-                return gamma * scale + 1e-20 * scale
-            }
-            func cross(_ a: Int, _ b: Int) -> (Float, Float) {
-                if a <= b { let idx = base + a * m + b; return (pr[idx], pi[idx]) }
-                let idx = base + b * m + a
-                return (pr[idx], -pi[idx])
-            }
-            var numeratorRe: Float = 0, numeratorIm: Float = 0, denominator: Float = 0, signalSum: Float = 0, signalCount: Float = 0
-            for i in 0..<m { weightRe[i] = 0; weightIm[i] = 0 }
-            for i in 0..<m where active[i] {
-                var logSum: Float = 0, used: Float = 0
-                for (j, l) in pairs[i] where active[j] && active[l] && channels[j].tape != channels[l].tape {
-                    logSum += log(coherentMagnitude(i, j) * coherentMagnitude(i, l) / (coherentMagnitude(j, l) + 1e-20) + 1e-20)
-                    used += 1
-                }
-                let own = pr[base + i * m + i]
-                let estimate: Float
-                if used > 0 {
-                    estimate = exp(logSum / used)
-                } else {
-                    gains.removeAll(keepingCapacity: true)
-                    for j in 0..<m where active[j] && channels[j].tape != channels[i].tape {
-                        gains.append(coherentMagnitude(i, j) / (sqrt(own * pr[base + j * m + j]) + 1e-20))
-                    }
-                    guard !gains.isEmpty else { continue }
-                    gains.sort()
-                    estimate = own * gains[gains.count / 2]
-                }
-                let signal = min(estimate, own * 0.98)
-                let noise = max(own - signal, own * 0.02) + 1e-12
-                var phaseRe: Float = 1, phaseIm: Float = 0
-                if i != refIndex {
-                    let (cr, ci) = cross(refIndex, i)
-                    let magnitude = sqrt(cr * cr + ci * ci) + 1e-20
-                    phaseRe = cr / magnitude
-                    phaseIm = -ci / magnitude
-                }
-                let amplitude = sqrt(signal)
-                weightRe[i] = amplitude * phaseRe
-                weightIm[i] = amplitude * phaseIm
-                numeratorRe += (weightRe[i] * xr[i][k] + weightIm[i] * xi[i][k]) / noise
-                numeratorIm += (weightRe[i] * xi[i][k] - weightIm[i] * xr[i][k]) / noise
-                denominator += signal / noise
-                signalSum += signal
-                signalCount += 1
-            }
-            if denominator > 0 {
-                let zr = numeratorRe / denominator, zi = numeratorIm / denominator
-                let snr = denominator
-                let g = max(snr / (1 + snr), floorGain)
-                let c = sqrt(signalSum / signalCount) * g
-                yr[k] = c * zr
-                yi[k] = c * zi
-                snrSum[k] += snr
-                for i in 0..<m {
-                    rr[i][k] = xr[i][k] - g * (weightRe[i] * zr - weightIm[i] * zi)
-                    ri[i][k] = xi[i][k] - g * (weightRe[i] * zi + weightIm[i] * zr)
-                }
+                estimate = vForce.exp(vDSP.divide(logSum, [Float](repeating: Float(usable.count), count: bins)))
             } else {
+                let others = (0..<m).filter { active[$0] && channels[$0].tape != channels[i].tape }
+                guard !others.isEmpty else { continue }
+                let gains = others.map { j in
+                    vDSP.divide(magnitude(i, j), vDSP.add(1e-20, vForce.sqrt(vDSP.multiply(own, spectra.power(j)))))
+                }
+                estimate = vDSP.multiply(own, median(gains))
+            }
+            let signal = vDSP.minimum(estimate, vDSP.multiply(0.98, own))
+            let noise = vDSP.add(1e-12, vDSP.maximum(vDSP.subtract(own, signal), vDSP.multiply(0.02, own)))
+            let amplitude = vForce.sqrt(signal)
+            if i == refIndex {
+                weightRe[i] = amplitude
+                weightIm[i] = vDSP.multiply(amplitude, zeroBins)
+            } else {
+                let cross = spectra.cross(refIndex, i)
+                let crossMagnitude = vDSP.add(1e-20, vForce.sqrt(vDSP.add(vDSP.square(cross.re), vDSP.square(cross.im))))
+                weightRe[i] = vDSP.multiply(amplitude, vDSP.divide(cross.re, crossMagnitude))
+                weightIm[i] = vDSP.multiply(amplitude, vDSP.divide(vDSP.negative(cross.im), crossMagnitude))
+            }
+            let projectedRe = vDSP.add(vDSP.multiply(weightRe[i], xr[i][0..<bins]), vDSP.multiply(weightIm[i], xi[i][0..<bins]))
+            let projectedIm = vDSP.subtract(vDSP.multiply(weightRe[i], xi[i][0..<bins]), vDSP.multiply(weightIm[i], xr[i][0..<bins]))
+            numeratorRe = vDSP.add(numeratorRe, vDSP.divide(projectedRe, noise))
+            numeratorIm = vDSP.add(numeratorIm, vDSP.divide(projectedIm, noise))
+            denominator = vDSP.add(denominator, vDSP.divide(signal, noise))
+            signalSum = vDSP.add(signalSum, signal)
+            signalCount += 1
+        }
+
+        let zr = vDSP.divide(numeratorRe, denominator), zi = vDSP.divide(numeratorIm, denominator)
+        let g = vDSP.maximum(vDSP.divide(denominator, vDSP.add(1, denominator)), floorGain)
+        let c = vDSP.multiply(vForce.sqrt(vDSP.divide(signalSum, [Float](repeating: Float(signalCount), count: bins))), g)
+        var yr = vDSP.multiply(c, zr), yi = vDSP.multiply(c, zi)
+        snrSum = vDSP.add(snrSum, denominator)
+        var rr = (0..<m).map { i in
+            vDSP.subtract(xr[i][0..<bins], vDSP.multiply(g, vDSP.subtract(vDSP.multiply(weightRe[i], zr), vDSP.multiply(weightIm[i], zi))))
+        }
+        var ri = (0..<m).map { i in
+            vDSP.subtract(xi[i][0..<bins], vDSP.multiply(g, vDSP.add(vDSP.multiply(weightRe[i], zi), vDSP.multiply(weightIm[i], zr))))
+        }
+        if vDSP.minimum(denominator) <= 0 {
+            for k in denominator.indices where denominator[k] <= 0 {
                 yr[k] = xr[refIndex][k]
                 yi[k] = xi[refIndex][k]
                 for i in 0..<m { rr[i][k] = 0; ri[i][k] = 0 }
@@ -375,15 +421,18 @@ func coherentCombine(channels: [Channel], refIndex: Int, rate: Double, tau: Doub
         }
         synthesize(yr, yi, start: start, into: &direct)
         for i in 0..<m { synthesize(rr[i], ri[i], start: start, into: &residual[i]) }
-        for t in 0..<n { norm[start + t] += hann[t] * hann[t] }
+        let previousNorm = Array(norm[start..<start + n])
+        vDSP.add(previousNorm, hannSquared, result: &norm[start..<start + n])
         frames += 1
         start += hop
     }
-    for t in 0..<count where norm[t] > 1e-6 {
-        direct[t] /= norm[t]
-        for i in 0..<m { residual[i][t] /= norm[t] }
+    if let first = norm[0..<count].firstIndex(where: { $0 > 1e-6 }), let last = norm[0..<count].lastIndex(where: { $0 > 1e-6 }) {
+        let covered = first...last
+        precondition(vDSP.minimum(norm[covered]) > 1e-6, "overlap-add coverage has a gap")
+        direct.replaceSubrange(covered, with: vDSP.divide(direct[covered], norm[covered]))
+        for i in 0..<m { residual[i].replaceSubrange(covered, with: vDSP.divide(residual[i][covered], norm[covered])) }
     }
-    return (Array(direct[0..<count]), residual.map { Array($0[0..<count]) }, snrSum.map { $0 / Float(max(frames, 1)) })
+    return (Array(direct[0..<count]), residual.map { Array($0[0..<count]) }, vDSP.divide(snrSum, [Float](repeating: Float(max(frames, 1)), count: bins)))
 }
 
 func runMatrix(args: [String]) throws {

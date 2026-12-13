@@ -145,38 +145,30 @@ struct Whitener {
 private func viterbi(_ scores: [[Float]], settings s: BassLineSettings) -> [Int] {
     guard let width = scores.first?.count, width > 0 else { return [] }
     let step = s.costPerSemitone / Float(s.stepsPerSemitone)
-    let identity = (0..<width).map { Int32($0) }
+    let distance = vDSP.ramp(withInitialValue: Float(0), increment: 1, count: width)
+    let transitionCosts = (0..<width).map { j in
+        vDSP.minimum(vDSP.multiply(step, vDSP.absolute(vDSP.add(-Float(j), distance))), [Float](repeating: s.jumpCost, count: width)) + [s.voicingCost]
+    }
+    let unvoicedState = UInt(width)
     var voiced = scores[0]
     var unvoiced = s.unvoicedScore
     var back = [[Int32]](repeating: [], count: scores.count)
     var backUnvoiced = [Int32](repeating: -1, count: scores.count)
     back[0] = [Int32](repeating: -1, count: width)
-    var next = voiced
+    var best = [Float](repeating: 0, count: width)
+    var row = [Int32](repeating: -1, count: width)
     for t in 1..<scores.count {
-        var left = voiced, right = voiced
-        var leftArg = identity, rightArg = identity
-        for j in 1..<width where left[j - 1] - step > left[j] {
-            left[j] = left[j - 1] - step
-            leftArg[j] = leftArg[j - 1]
-        }
-        for j in stride(from: width - 2, through: 0, by: -1) where right[j + 1] - step > right[j] {
-            right[j] = right[j + 1] - step
-            rightArg[j] = rightArg[j + 1]
-        }
-        let (bestIndex, bestScore) = vDSP.indexOfMaximum(voiced)
-        let bestArg = Int32(bestIndex)
-        var row = identity
+        let previous = voiced + [unvoiced]
         for j in 0..<width {
-            var value = left[j], arg = leftArg[j]
-            if right[j] > value { value = right[j]; arg = rightArg[j] }
-            if bestScore - s.jumpCost > value { value = bestScore - s.jumpCost; arg = bestArg }
-            if unvoiced - s.voicingCost > value { value = unvoiced - s.voicingCost; arg = -1 }
-            next[j] = value + scores[t][j]
-            row[j] = arg
+            let (arg, value) = vDSP.indexOfMaximum(vDSP.subtract(previous, transitionCosts[j]))
+            best[j] = value
+            row[j] = arg == unvoicedState ? -1 : Int32(arg)
         }
+        let next = vDSP.add(best, scores[t])
+        let (bestIndex, bestScore) = vDSP.indexOfMaximum(voiced)
         let stay = unvoiced, enter = bestScore - s.voicingCost
         let nextUnvoiced = max(stay, enter) + s.unvoicedScore
-        backUnvoiced[t] = stay >= enter ? -1 : bestArg
+        backUnvoiced[t] = stay >= enter ? -1 : Int32(bestIndex)
         let top = max(vDSP.maximum(next), nextUnvoiced)
         voiced = vDSP.add(-top, next)
         unvoiced = nextUnvoiced - top

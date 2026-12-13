@@ -54,20 +54,16 @@ func tuning(samples: [Float], rate: Double, segmentSeconds: Double) -> [TuningSe
 }
 
 func resampleSpeed(input: URL, output: URL, cents: Double) throws {
-    let file = try AVAudioFile(forReading: input)
-    let format = file.processingFormat
-    let source = try makeBuffer(format, frames: AVAudioFrameCount(file.length))
-    try file.read(into: source)
+    let format = try AVAudioFile(forReading: input).processingFormat
+    let audio = try readAudio(input)
     let ratio = pow(2, cents / 1200)
     guard let relabeledFormat = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate / ratio, channels: format.channelCount),
           let converter = AVAudioConverter(from: relabeledFormat, to: format) else { throw AudioError.conversionFailed(input) }
-    let relabeled = try makeBuffer(relabeledFormat, frames: source.frameLength)
-    relabeled.frameLength = source.frameLength
-    guard let from = source.floatChannelData, let to = relabeled.floatChannelData else { throw AudioError.notFloat(input) }
-    for channel in 0..<Int(format.channelCount) { to[channel].update(from: from[channel], count: Int(source.frameLength)) }
+    let relabeled = try makeBuffer(relabeledFormat, frames: AVAudioFrameCount(audio.frameCount))
+    try fill(relabeled, with: audio.channels, source: input)
     converter.sampleRateConverterAlgorithm = AVSampleRateConverterAlgorithm_Mastering
     converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
-    let out = try makeBuffer(format, frames: AVAudioFrameCount(Double(source.frameLength) * ratio) + 4096)
+    let out = try makeBuffer(format, frames: AVAudioFrameCount(Double(audio.frameCount) * ratio) + 4096)
     var fed = false
     var error: NSError?
     let status = converter.convert(to: out, error: &error) { _, inputStatus in

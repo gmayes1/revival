@@ -17,33 +17,31 @@ struct HighsSettings {
 }
 
 private struct HighsPlan {
-    let k0: Int
-    let kTop: Int
+    let bins: ClosedRange<Int>
     let referenceBins: Range<Int>
-    let order: [Int]
-    let source: [Int]
+    let order: [Float]
+    let sourceIndices: [UInt]
+    let keep: [Float]
     let crossfade: [Float]
     let fade: [Float]
     let shape: [Double]
-    let groups: [[Int]]
+    let groups: [Range<Int>]
+    let groupShape: [Double]
 
     init(_ s: HighsSettings, binHz: Double, half: Int) {
         func bin(_ f: Double) -> Int { min(half - 1, max(1, Int((f / binHz).rounded()))) }
         let referenceCenter = 2121.0
-        let k0 = bin(s.crossLow)
-        let k1 = bin(s.crossHigh)
-        let kTop = bin(s.ceiling)
-        self.k0 = k0
-        self.kTop = kTop
-        let kFade = bin(s.ceiling - 2000)
+        let k0 = bin(s.crossLow), k1 = bin(s.crossHigh), kTop = bin(s.ceiling), kFade = bin(s.ceiling - 2000)
+        bins = k0...kTop
         referenceBins = bin(1500)..<bin(3000)
-        let bins = Array(k0...kTop)
-        order = bins.map { max(2, Int((Double($0) * binHz / s.sourceTop).rounded(.up))) }
-        source = zip(bins, order).map { k, o in max(1, Int((Double(k) / Double(o)).rounded())) }
+        let orders = bins.map { max(2, Int((Double($0) * binHz / s.sourceTop).rounded(.up))) }
+        order = orders.map(Float.init)
+        sourceIndices = zip(bins, orders).map { k, o in UInt(max(1, Int((Double(k) / Double(o)).rounded())) + 1) }
         crossfade = bins.map { k in
             guard k < k1 else { return 1 }
             return Float(0.5 - 0.5 * cos(.pi * Double(k - k0) / Double(max(1, k1 - k0))))
         }
+        keep = vDSP.add(1, vDSP.negative(crossfade))
         fade = bins.map { k in
             guard k > kFade else { return 1 }
             return Float(0.5 + 0.5 * cos(.pi * Double(k - kFade) / Double(max(1, kTop - kFade))))
@@ -54,8 +52,15 @@ private struct HighsPlan {
             let below = min(octave, kneeOctaves), above = max(0, octave - kneeOctaves)
             return pow(10, ((s.slope + s.extraTilt) * below + (s.slopeAboveKnee + s.extraTilt) * above) / 10)
         }
-        let order = order
-        groups = Set(order).sorted().map { t in order.indices.filter { order[$0] == t } }
+        var groups: [Range<Int>] = []
+        var start = 0
+        for i in 1...orders.count where i == orders.count || orders[i] != orders[i - 1] {
+            groups.append(start..<i)
+            start = i
+        }
+        self.groups = groups
+        let shape = shape
+        groupShape = groups.map { vDSP.sum(shape[$0]) }
     }
 }
 
@@ -63,60 +68,49 @@ func extendHighs(_ x: [Float], rate: Double, settings s: HighsSettings) -> [Floa
     let stft = STFT(log2n: s.log2n, hopDivisor: s.hopDivisor)
     let half = stft.half
     let plan = HighsPlan(s, binHz: stft.binHz(rate: rate), half: half)
-    let width = plan.kTop - plan.k0 + 1
+    let width = plan.bins.count
     let amount = Float(pow(10, s.amountDB / 20))
     let balanceAlpha = 1 - exp(-stft.hopSeconds(rate: rate) / s.balanceSeconds)
     var rawAverage = [Double](repeating: 0, count: width)
     var warm = false
-    var genR = [Float](repeating: 0, count: width), genI = genR, gain = genR
-    var raw = [Double](repeating: 0, count: width), balance = raw
+    var balance = rawAverage
+    var gain = [Float](repeating: 0, count: width)
+    var sines = gain, cosines = gain
 
     return stft.process([x]) { _, spectra in
         let fr = spectra[0].re, fi = spectra[0].im
         let power = vDSP.add(vDSP.square(fr[0..<half]), vDSP.square(fi[0..<half]))
         let reference = Double(vDSP.mean(power[plan.referenceBins])) + 1e-20
 
-        for i in 0..<width {
-            let src = plan.source[i]
-            let magnitude = sqrt(power[src])
-            let phase = atan2(fi[src], fr[src]) * Float(plan.order[i])
-            genR[i] = magnitude * cos(phase)
-            genI[i] = magnitude * sin(phase)
-            raw[i] = Double(genR[i] * genR[i] + genI[i] * genI[i])
-        }
+        let magnitude = vForce.sqrt(vDSP.gather(power, indices: plan.sourceIndices))
+        let phase = vDSP.multiply(vForce.atan2(x: vDSP.gather(fr, indices: plan.sourceIndices), y: vDSP.gather(fi, indices: plan.sourceIndices)), plan.order)
+        vForce.sincos(phase, sinResult: &sines, cosResult: &cosines)
+        var genR = vDSP.multiply(magnitude, cosines), genI = vDSP.multiply(magnitude, sines)
+        let raw = vDSP.floatToDouble(vDSP.add(vDSP.square(genR), vDSP.square(genI)))
+
         if !warm {
             rawAverage = raw
-            warm = raw.reduce(0, +) > 1e-12
+            warm = vDSP.sum(raw) > 1e-12
         }
-        for i in 0..<width { rawAverage[i] += balanceAlpha * (raw[i] - rawAverage[i]) }
+        rawAverage = vDSP.add(rawAverage, vDSP.multiply(balanceAlpha, vDSP.subtract(raw, rawAverage)))
+        let ratio = vDSP.divide(plan.shape, vDSP.add(1e-20, rawAverage))
         for group in plan.groups {
-            let ratio = group.map { plan.shape[$0] / (rawAverage[$0] + 1e-20) }
-            let mean = ratio.reduce(0, +) / Double(ratio.count)
-            for (j, i) in group.enumerated() { balance[i] = min(10, max(0.1, ratio[j] / mean)) }
+            balance.replaceSubrange(group, with: vDSP.clip(vDSP.divide(ratio[group], vDSP.mean(ratio[group])), to: 0.1...10))
         }
-        for i in 0..<width {
-            let b = Float(sqrt(balance[i]))
-            genR[i] *= b
-            genI[i] *= b
-        }
-        for group in plan.groups {
-            var generated = 0.0, target = 0.0
-            for i in group {
-                generated += Double(genR[i] * genR[i] + genI[i] * genI[i])
-                target += reference * plan.shape[i]
-            }
-            let g = Float(min(pow(10, 1.5), sqrt(target / (generated + 1e-20))))
-            for i in group { gain[i] = g * amount * plan.fade[i] * plan.crossfade[i] }
+        let balanceGain = vDSP.doubleToFloat(vForce.sqrt(balance))
+        genR = vDSP.multiply(genR, balanceGain)
+        genI = vDSP.multiply(genI, balanceGain)
+
+        let generatedPower = vDSP.floatToDouble(vDSP.add(vDSP.square(genR), vDSP.square(genI)))
+        for (group, shapeSum) in zip(plan.groups, plan.groupShape) {
+            let g = Float(min(pow(10, 1.5), sqrt(reference * shapeSum / (vDSP.sum(generatedPower[group]) + 1e-20))))
+            gain.replaceSubrange(group, with: vDSP.multiply(vDSP.multiply(g * amount, plan.fade[group]), plan.crossfade[group]))
         }
 
-        for i in 0..<width {
-            let k = plan.k0 + i
-            let keep = 1 - plan.crossfade[i]
-            spectra[0].re[k] = keep * fr[k] + gain[i] * genR[i]
-            spectra[0].im[k] = keep * fi[k] + gain[i] * genI[i]
-        }
-        vDSP.fill(&spectra[0].re[(plan.kTop + 1)...half], with: 0)
-        vDSP.fill(&spectra[0].im[(plan.kTop + 1)...half], with: 0)
+        spectra[0].re.replaceSubrange(plan.bins, with: vDSP.add(vDSP.multiply(plan.keep, fr[plan.bins]), vDSP.multiply(gain, genR)))
+        spectra[0].im.replaceSubrange(plan.bins, with: vDSP.add(vDSP.multiply(plan.keep, fi[plan.bins]), vDSP.multiply(gain, genI)))
+        vDSP.fill(&spectra[0].re[(plan.bins.upperBound + 1)...half], with: 0)
+        vDSP.fill(&spectra[0].im[(plan.bins.upperBound + 1)...half], with: 0)
     }[0]
 }
 
