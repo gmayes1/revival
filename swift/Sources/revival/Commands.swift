@@ -42,6 +42,8 @@ let commandSummary = """
     revival highs <in> <out.wav> [amountDB] [extraTiltDBPerOctave] [crossoverHz]
     revival master <in> <out.flac|out.wav> [targetLUFS] [truePeakDBTP]
     revival rhythm <audio>
+    revival syncreport <audio.wav> <out.csv> [seconds]
+    revival onsets <audio> <out.csv>
     revival key <audio> <harmonicStem> <stemOffsetSeconds> [bassTrack.csv bassOffsetSeconds]
     revival visualize <stemsDir> <startSeconds> <seconds> <out.mp4|out.png> <audio.wav> [stillSeconds]
     """
@@ -63,6 +65,8 @@ package func runCommand(_ args: [String]) async throws {
     case "master": try await runMaster(args: rest)
     case "visualize": try await runVisualize(args: rest)
     case "rhythm": try await runRhythm(args: rest)
+    case "syncreport": try await runSyncReport(args: rest)
+    case "onsets": try runOnsets(args: rest)
     case "key": try await runKey(args: rest)
     default: throw CommandError.unknownCommand(name)
     }

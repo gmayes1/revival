@@ -355,11 +355,7 @@ final class FieldRenderer {
     }
 
     func viewProjection(_ state: CameraState) -> simd_float4x4 {
-        let forward = simd_normalize(state.target - state.eye)
-        let side = simd_normalize(simd_cross(forward, SIMD3(0, 1, 0)))
-        let up = simd_normalize(SIMD3<Float>(0, 1, 0) * cos(state.roll) + side * sin(state.roll))
-        let view = lookAt(eye: state.eye, target: state.target, up: up)
-        return projection(state) * view
+        cameraViewProjection(state, aspect: Float(renderWidth) / Float(renderHeight))
     }
 
     func render(frame: Int, state: CameraState, totalFrames: Int, panelRect: SIMD4<Float> = .zero, panelOpacity: Float = 0, hearing: Float = 1, explode: Float = 0, gainMix: Float = 0, beat: BeatState = BeatState(rippleRadius: 0, rippleAmp: 0, pulse: 0), previousBeat: BeatState = BeatState(rippleRadius: 0, rippleAmp: 0, pulse: 0)) async throws {

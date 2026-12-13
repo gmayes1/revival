@@ -10,20 +10,20 @@ struct BeatClock {
     let beats: [Double]
     let strengths: [Float]
     let rippleSpeed: Float = 5.5
+    let halfFrame: Double
 
-    init(timeline: MusicTimeline) {
-        beats = timeline.beats
-        let bars = Set(timeline.bars.map { Int(($0 * 100).rounded()) })
-        strengths = timeline.beats.map { beat in
-            let bar = bars.contains(Int((beat * 100).rounded()))
-            let drums = timeline.drums.contains { $0.contains(beat) }
-            return (bar ? 1.0 : 0.55) * (drums ? 1.0 : 0.4)
+    init(onsets: [Onset], bars: [Double], fps: Double) {
+        halfFrame = 0.5 / fps
+        beats = onsets.map(\.time)
+        strengths = onsets.map { onset in
+            let onBar = bars.contains { abs($0 - onset.time) < 0.05 }
+            return onset.strength * (onBar ? 1.0 : 0.75)
         }
     }
 
     func state(at t: Double) -> BeatState {
-        guard let i = beats.lastIndex(where: { $0 <= t + 1e-6 }) else { return BeatState(rippleRadius: 0, rippleAmp: 0, pulse: 0) }
-        let age = Float(t - beats[i])
+        guard let i = beats.lastIndex(where: { $0 <= t + halfFrame }) else { return BeatState(rippleRadius: 0, rippleAmp: 0, pulse: 0) }
+        let age = Float(max(0, t - beats[i]))
         let s = strengths[i]
         return BeatState(rippleRadius: age * rippleSpeed, rippleAmp: s * exp(-age / 0.9), pulse: s * exp(-age / 0.16))
     }

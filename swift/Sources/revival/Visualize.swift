@@ -72,12 +72,12 @@ func runVisualize(args all: [String]) async throws {
     ]
     guard args.count > 4, !args[4].isEmpty else { throw CommandError.usage("visualize needs the audio file to find the beats") }
     let timeline = try await analyzeTimeline(URL(fileURLWithPath: args[4]))
-    let clock = BeatClock(timeline: timeline)
+    let clock = BeatClock(onsets: detectOnsets(try readAudio(URL(fileURLWithPath: args[4]))), bars: timeline.bars, fps: fps)
     let bars = timeline.bars
     let plan = ShowPlan(timeline: timeline, seconds: seconds)
     print(plan.describe())
     let hits = plan.hits, tapeStarts = plan.tapeStarts
-    let path = snapped(retimed(flightPath, anchors: [(0, 0), (43.29, plan.explodeStart), (50.93, plan.collapseEnd), (120, seconds)]), to: bars)
+    let path = keepingPlayheadInView(snapped(retimed(flightPath, anchors: [(0, 0), (43.29, plan.explodeStart), (50.93, plan.collapseEnd), (120, seconds)]), to: bars))
     let waves = RestorationWave(hits: hits, tapeStarts: tapeStarts, fps: fps, behindRows: behindRows)
     let track = waves.track(frames: frames, nowRow: behindRows)
     let dot = "\u{25CF} "

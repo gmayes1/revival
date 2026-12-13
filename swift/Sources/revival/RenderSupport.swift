@@ -21,6 +21,14 @@ func perspective(fovY: Float, aspect: Float, near: Float, far: Float) -> simd_fl
     return simd_float4x4(columns: (SIMD4(x, 0, 0, 0), SIMD4(0, y, 0, 0), SIMD4(0, 0, z, -1), SIMD4(0, 0, z * near, 0)))
 }
 
+func cameraViewProjection(_ state: CameraState, aspect: Float) -> simd_float4x4 {
+    let forward = simd_normalize(state.target - state.eye)
+    let side = simd_normalize(simd_cross(forward, SIMD3(0, 1, 0)))
+    let up = simd_normalize(SIMD3<Float>(0, 1, 0) * cos(state.roll) + side * sin(state.roll))
+    let view = lookAt(eye: state.eye, target: state.target, up: up)
+    return perspective(fovY: state.fov * .pi / 180, aspect: aspect, near: 0.02, far: 40) * view
+}
+
 func lookAt(eye: SIMD3<Float>, target: SIMD3<Float>, up: SIMD3<Float>) -> simd_float4x4 {
     let f = simd_normalize(target - eye), s = simd_normalize(simd_cross(f, up)), u = simd_cross(s, f)
     return simd_float4x4(columns: (

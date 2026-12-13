@@ -86,3 +86,42 @@ func retimed(_ path: [CameraKey], anchors: [(Double, Double)]) -> [CameraKey] {
     }
     return path.map { CameraKey(map($0.time), state: $0.state) }
 }
+
+func playheadVisibility(_ state: CameraState, aspect: Float = 16 / 9) -> Float {
+    let vp = cameraViewProjection(state, aspect: aspect)
+    let samples = 33
+    var seen = 0
+    for i in 0..<samples {
+        let clip = vp * SIMD4((Float(i) / Float(samples - 1) - 0.5) * 3.6, 0.15, 0, 1)
+        guard clip.w > 0.02 else { continue }
+        if abs(clip.x / clip.w) <= 0.95, abs(clip.y / clip.w) <= 0.92 { seen += 1 }
+    }
+    return Float(seen) / Float(samples)
+}
+
+func keepingPlayheadInView(_ path: [CameraKey], least: Float = 0.6) -> [CameraKey] {
+    func pushed(_ key: CameraKey) -> CameraKey {
+        var state = key.state
+        var steps = 0
+        while playheadVisibility(state) < least, steps < 120 {
+            state.eye.z += 0.05
+            state.target.z += 0.05
+            steps += 1
+        }
+        return CameraKey(key.time, state: state)
+    }
+    var keys = path.map(pushed)
+    var inserted = 0
+    var t = keys.first!.time
+    while t < keys.last!.time, inserted < 40 {
+        if playheadVisibility(camera(at: t, path: keys)) < least / 2,
+           !keys.contains(where: { abs($0.time - t) < 0.75 }) {
+            let index = keys.firstIndex { $0.time > t }!
+            keys.insert(pushed(CameraKey(t, state: camera(at: t, path: keys))), at: index)
+            inserted += 1
+            continue
+        }
+        t += 0.05
+    }
+    return keys
+}
