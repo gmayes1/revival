@@ -58,3 +58,8 @@ There is no clean reference for this show, so "best" is decided by fixed criteri
 - Beats: about 125 BPM before 24.33 s and about 88 BPM after it, by the analyser's beat spacing.
 - All nine restoration points are Apple phrase starts, and eight are section starts (40.58 s is phrase-only). Two of the eight tape returns (35.17, 51.08 s) are phrase starts; the rest fall one bar into a two-bar phrase.
 - 2026-12-13: tape returns moved to the Apple phrase start before each restoration (22.49, 35.17, 51.08, 61.85, 72.50, 83.62, 94.58, 105.28 s), so each section plays one phrase of tape then one restored. Tape now plays 45.4 s of 120 (was 33.9 s). Restoration switch times unchanged. Proved in proof/Revival/Phrase.lean.
+
+## Setlist videos (2026-12-13)
+- `revival visualize ... --title T [--part P]` now plans each song from MusicUnderstanding: restorations at section starts (gaps over 32 s split at the phrase nearest the middle, an opening over 16 s split the same way, sections under 8 s apart merged), tape returns at the phrase start before each restoration, the stem view in the first restored stretch from the third on that lasts 10 s, and the camera path retimed so its stem-view shot lands there. On St. Stephen this reproduces the hand-picked switch times exactly.
+- All seven other songs rendered as 120 s from the start of each track (10 s pre-roll; Dark Star 1 padded). Every tape return is a phrase start. Track starts in the corrected medley: 0, 596.16, 984.44, 1380.39, 1558.23, 1739.30, 2112.56, 2388.07 s (source lengths x 0.991259).
+- Structure analysis was not repeatable once: I Know You Rider's sections changed between the first and later runs; the render used the later, repeatable result.
