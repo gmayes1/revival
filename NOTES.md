@@ -11,3 +11,9 @@
 
 ## Pipeline
 `swift/` tuning, speed, mix (AVAudioEngine offline). Stems via audio-separator on MPS: mel_band_roformer_crowd, denoise_mel_band_roformer, vocals_mel_band_roformer, htdemucs_ft. `scripts_stems.sh`.
+
+## Matrix findings (2026-12-12)
+- Ten 6/24/70 items circulate. Harlan (`gd1970-06-24.late.aud.harlan.9330`) is the same recording as Lee: side (L-R) coherence equals mid coherence on 1 s windows. Lai is also Lee.
+- Cooper (`gd1970-06-24.124175.cooper.berger.flac16`) is an independent recording. Its deck ran about 58 cents slow; the tuning estimator folds at +-50 c and read +40. Corrected St. Stephen lengths match Lee within 0.13%. Cooper has about 7 dB more energy at 4.5-5.5 kHz.
+- Independent tapes are not waveform-coherent (GCC-PHAT finds nothing above noise between Lee and Cooper); alignment only holds at onset-envelope level (~10 ms). Combining has to be magnitude-domain.
+- vDSP.FFT<DSPSplitComplex>.transform is not an n-point complex FFT. CFFT now uses vDSP.DiscreteFourierTransform .complexComplex. Matrix results from before that fix are void.
