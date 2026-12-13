@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-R=/Users/mayesgillespie/Developer/revival
+R="$(cd "$(dirname "$0")" && pwd)"
 cd "$1"
 sep() { uv run --project $R audio-separator "$1" -m "$2" --model_file_dir $R/work/models --output_format WAV --output_dir "$3" >/dev/null 2>&1; }
 pick() { mv "$1"/*"($2)"*.wav "$3"; }

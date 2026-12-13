@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-R=/Users/mayesgillespie/Developer/revival
+R="$(cd "$(dirname "$0")" && pwd)"
 B=$R/swift/.build/release/revival
 D=$R/work/full
 OUT=$R/out

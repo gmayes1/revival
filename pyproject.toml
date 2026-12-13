@@ -1,7 +1,7 @@
 [project]
 name = "revival"
 version = "0.1.0"
-description = "Add your description here"
+description = "Restoring a 1970 Grateful Dead audience tape"
 readme = "README.md"
 authors = [
     { name = "Mayes", email = "43117431+gmayes1@users.noreply.github.com" }

@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-R=/Users/mayesgillespie/Developer/revival
+R="$(cd "$(dirname "$0")" && pwd)"
 D=$R/work/full
 mkdir -p $D && cd $D
 sep() { uv run --project $R audio-separator "$1" -m "$2" --model_file_dir $R/work/models --output_format WAV --output_dir "$3" 2>&1 | grep -E "ERROR|Error" || true; }
