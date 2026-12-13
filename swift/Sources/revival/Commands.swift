@@ -33,11 +33,17 @@ let commandSummary = """
     revival tuning <file> [segmentSeconds]
     revival speed <in> <out.wav> <cents>
     revival matrix <outDir> <ref> <refStart> <seconds> <source>...
+    revival align <ref> <refStart> <seconds> <src> <aligned.wav> <coverage.wav> [track.csv]
+    revival splice <lee.wav> <cooper.wav> <coverage.wav> <out.wav> [gain.csv]
+    revival matchhighs <lee.wav> <target.wav> <out.wav>
     revival mix <spec.json>
     revival bass <in> <out.wav> [liftDB] [humpAllowanceDB] [humpMaxCutDB]
     revival bassline <in> <bass.wav> <rest.wav> [track.csv] [use-track.csv]
     revival highs <in> <out.wav> [amountDB] [extraTiltDBPerOctave] [crossoverHz]
     revival master <in> <out.flac|out.wav> [targetLUFS] [truePeakDBTP]
+    revival rhythm <audio>
+    revival key <audio> <harmonicStem> <stemOffsetSeconds> [bassTrack.csv bassOffsetSeconds]
+    revival visualize <stemsDir> <startSeconds> <seconds> <out.mp4|out.png> <audio.wav> [stillSeconds]
     """
 
 func runCommand(_ args: [String]) async throws {
@@ -47,11 +53,17 @@ func runCommand(_ args: [String]) async throws {
     case "tuning": try runTuning(args: rest)
     case "speed": try runSpeed(args: rest)
     case "matrix": try runMatrix(args: rest)
+    case "align": try runAlign(args: rest)
+    case "splice": try runSplice(args: rest)
+    case "matchhighs": try runMatchHighs(args: rest)
     case "mix": try runMix(args: rest)
     case "bass": try runBass(args: rest)
     case "bassline": try runBassLine(args: rest)
     case "highs": try runHighs(args: rest)
     case "master": try await runMaster(args: rest)
+    case "visualize": try await runVisualize(args: rest)
+    case "rhythm": try await runRhythm(args: rest)
+    case "key": try await runKey(args: rest)
     default: throw CommandError.unknownCommand(name)
     }
 }

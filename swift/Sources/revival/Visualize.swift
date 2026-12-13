@@ -1,0 +1,250 @@
+import AVFoundation
+import AppKit
+import CoreVideo
+import ImageIO
+import UniformTypeIdentifiers
+
+func writePNG(_ texture: any MTLTexture, to url: URL) throws {
+    let width = texture.width, height = texture.height
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
+    texture.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+          let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: space, bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+          let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+    else { throw RenderError.setup("png") }
+    CGImageDestinationAddImage(destination, image, nil)
+    guard CGImageDestinationFinalize(destination) else { throw RenderError.setup("png write") }
+}
+
+func copy(_ texture: any MTLTexture, into pixelBuffer: CVPixelBuffer) {
+    CVPixelBufferLockBaseAddress(pixelBuffer, [])
+    defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+    texture.getBytes(CVPixelBufferGetBaseAddress(pixelBuffer)!, bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer), from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
+}
+
+func runVisualize(args: [String]) async throws {
+    guard args.count >= 4 else {
+        throw CommandError.usage("revival visualize <stemsDir> <startSeconds> <seconds> <out.mp4|out.png> <audio.wav> [stillSeconds]")
+    }
+    let directory = URL(fileURLWithPath: args[0])
+    let start = try number(args[1]), seconds = try number(args[2])
+    let output = URL(fileURLWithPath: args[3])
+    let fps = 60.0, width = 3840, height = 2160
+    let aheadRows = 420, behindRows = 480
+    let cardSeconds = 9.0
+    let frames = Int(seconds * fps)
+    let field = try buildSoundField(directory: directory, startSeconds: start - Double(behindRows) / fps, rows: frames + aheadRows + behindRows + 1, fps: fps, bands: 256)
+    let shadow = NSShadow()
+    shadow.shadowColor = NSColor(white: 0, alpha: 0.85)
+    shadow.shadowBlurRadius = 18
+    shadow.shadowOffset = .zero
+    func run(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size * 2, weight: weight), .foregroundColor: color, .kern: size * -0.02, .shadow: shadow])
+    }
+    func white(_ level: CGFloat) -> NSColor { NSColor(white: level, alpha: 1) }
+    let titleLines = [
+        TextLine(text: run("Grateful Dead", 34, .regular, white(0.62)), x: 240, y: 300),
+        TextLine(text: run("St. Stephen", 92, .semibold, white(0.95)), x: 232, y: 500),
+        TextLine(text: run("Capitol Theatre, Port Chester NY · 24 June 1970, late show", 34, .regular, white(0.80)), x: 240, y: 620),
+    ]
+    let legend = NSMutableAttributedString()
+    legend.append(run("● ", 22, .regular, NSColor(white: 0.62, alpha: 1)))
+    legend.append(run("grey: the tape, speed-corrected only     ", 22, .regular, white(0.78)))
+    legend.append(run("colour: restored", 22, .regular, white(0.78)))
+    let key = NSMutableAttributedString()
+    for stem in stemPalette {
+        let c = stem.color
+        key.append(run("  ● ", 22, .regular, NSColor(srgbRed: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)))
+        key.append(run(stem.label, 22, .regular, white(0.78)))
+    }
+    let creditLines = [
+        TextLine(text: run("Grateful Dead · St. Stephen · Port Chester, 24 June 1970", 24, .medium, white(0.88)), x: 240, y: 220),
+        TextLine(text: run("Audience cassette by Ken & Judy Lee, restored · github.com/gmayes1/revival", 22, .regular, white(0.66)), x: 240, y: 292),
+        TextLine(text: legend, x: 240, y: 364),
+        TextLine(text: key, x: 222, y: 424),
+    ]
+    guard args.count > 4, !args[4].isEmpty else { throw CommandError.usage("visualize needs the audio file to find the beats") }
+    let timeline = try await analyzeTimeline(URL(fileURLWithPath: args[4]))
+    let clock = BeatClock(timeline: timeline)
+    let bars = timeline.bars
+    let path = snapped(flightPath, to: bars)
+    let hits = [5.52, 24.33, 40.58, 56.51, 67.18, 78.14, 89.20, 99.90, 110.63].map { Double(snap($0, to: bars)) }
+    let tapeStarts = zip(hits.dropLast(), hits.dropFirst()).map { previous, hit -> Double in
+        timeline.phrases.last { $0 < hit - 0.05 && $0 > previous + 4 } ?? hit - 2.7
+    }
+    let waves = RestorationWave(hits: hits, tapeStarts: tapeStarts, fps: fps, behindRows: behindRows)
+    let track = waves.track(frames: frames, nowRow: behindRows)
+    let dot = "\u{25CF} "
+    func hearingLines(_ heading: String, _ detail: String, _ color: NSColor) -> [TextLine] {
+        let line = NSMutableAttributedString()
+        line.append(run(dot, 26, .regular, color))
+        line.append(run(heading, 26, .semibold, white(0.92)))
+        return [TextLine(text: line, x: 240, y: 1930), TextLine(text: run(detail, 21, .regular, white(0.66)), x: 282, y: 1990)]
+    }
+    let hearTape = hearingLines("You're hearing the tape", "speed-corrected and level-matched, nothing else", NSColor(white: 0.62, alpha: 1))
+    let hearRestored = hearingLines("You're hearing the restoration", "the sound switches when the wave crosses the bright line", NSColor(srgbRed: 1.0, green: 0.66, blue: 0.18, alpha: 1))
+    let panelWidth = 1640, panelHeight = 800
+    let panels = try MetricPanels(field: field, behindRows: behindRows, width: panelWidth, height: panelHeight, windows: [
+        PanelWindow(panel: .speed, start: snap(9.5, to: bars), end: snap(20, to: bars)),
+        PanelWindow(panel: .spectrum, start: snap(27, to: bars), end: 43.1),
+        PanelWindow(panel: .stems, start: snap(80.9, to: bars), end: snap(94.6, to: bars)),
+        PanelWindow(panel: .spectrum, start: snap(99.9, to: bars), end: snap(107.9, to: bars)),
+        PanelWindow(panel: .summary, start: snap(110.6, to: bars), end: 117),
+    ].map { PanelWindow(panel: $0.panel, start: $0.start - 0.3, end: $0.end - 0.3) })
+    let panelX = Float(width - 140 - panelWidth), panelY: Float = 150
+    let panelRect = SIMD4(panelX / Float(width), panelY / Float(height), (panelX + Float(panelWidth)) / Float(width), (panelY + Float(panelHeight)) / Float(height))
+    let renderer = try FieldRenderer(field: field, wave: track, peakCrest: waves.peakCrest, panelWidth: panelWidth, panelHeight: panelHeight, renderWidth: width / 2, renderHeight: height / 2, outputWidth: width, outputHeight: height, aheadRows: aheadRows, behindRows: behindRows, title: titleLines, credit: creditLines, hearTape: hearTape, hearRestored: hearRestored)
+    func state(_ frame: Int) -> CameraState { camera(at: Float(frame) / Float(fps), path: path) }
+    func smooth(_ x: Double) -> Double { let v = min(1, max(0, x)); return v * v * (3 - 2 * v) }
+    let explodeStart = Double(snap(43.3, to: bars)), gainStart = Double(snap(45.9, to: bars)), collapseEnd = tapeStarts[2] - 0.15
+    func explode(_ t: Double) -> Double { smooth((t - explodeStart) / 1.4) * (1 - smooth((t - collapseEnd + 1.4) / 1.4)) }
+    func gainMix(_ t: Double) -> Double { smooth((t - gainStart) / 1.2) }
+    func drawLabels(_ frame: Int, e: Float, g: Float) throws {
+        let vp = renderer.viewProjection(state(frame))
+        func pixel(_ p: SIMD3<Float>) -> CGPoint? {
+            let clip = vp * SIMD4(p, 1)
+            guard clip.w > 0.05 else { return nil }
+            return CGPoint(x: CGFloat((clip.x / clip.w * 0.5 + 0.5) * Float(width)), y: CGFloat((0.5 - clip.y / clip.w * 0.5) * Float(height)))
+        }
+        func lift(_ order: Float) -> Float {
+            let lo = 0.08 * order, hi = 0.6 + 0.08 * order
+            let x = min(1, max(0, (e - lo) / (hi - lo)))
+            return x * x * (3 - 2 * x) * (0.5 + 0.55 * order)
+        }
+        var lines = [TextLine]()
+        for (i, stem) in stemPalette.enumerated() {
+            guard let at = pixel(SIMD3(0, lift(stemStackOrder[i]) + 0.12, -4.6)) else { continue }
+            let gain = (stem.gainDB * g).rounded()
+            let value = gain == 0 ? "0 dB" : String(format: "%+.0f dB", gain).replacingOccurrences(of: "-", with: "\u{2212}")
+            let text = NSMutableAttributedString()
+            let c = stem.color
+            text.append(run(dot, 30, .regular, NSColor(srgbRed: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)))
+            text.append(run(stem.label + "  ", 30, .semibold, white(0.94)))
+            text.append(run(value, 30, .regular, white(0.75)))
+            lines.append(TextLine(text: text, x: at.x + 24, y: at.y + 24))
+        }
+        if let at = pixel(SIMD3(0, lift(4) + 0.6, -4.6)) {
+            let heading = g < 0.5 ? "The tape, split into five parts" : "Each part moved to its new level"
+            lines.append(TextLine(text: run(heading, 40, .semibold, white(0.96)), x: at.x + 24, y: at.y + 30))
+        }
+        try fillText(renderer.labels, lines: lines)
+    }
+    func draw(_ frame: Int) async throws {
+        let t = Float(frame) / Float(fps)
+        var opacity: Float = 0
+        if let (panel, o) = panels.active(at: t) {
+            panels.draw(panel, frame: frame, t: t, into: renderer.panel)
+            opacity = o
+        }
+        let time = Double(frame) / fps
+        let e = Float(explode(time)), g = Float(gainMix(time))
+        if e > 0.001 { try drawLabels(frame, e: e, g: g) }
+        try await renderer.render(frame: frame, state: state(frame), totalFrames: frames, panelRect: panelRect, panelOpacity: opacity,
+                                  hearing: Float(restoredWeight(waves.lead(at: time))), explode: e, gainMix: g,
+                                  beat: clock.state(at: time), previousBeat: clock.state(at: time - 1 / fps))
+    }
+
+    if output.pathExtension.lowercased() == "png" {
+        let target = args.count > 5 ? Int(try number(args[5]) * fps) : 0
+        if target >= frames {
+            try writePNG(try lineageCard(width: width, height: height), to: output)
+            return
+        }
+        for frame in max(0, target - 48)...target {
+            try await draw(frame)
+        }
+        try writePNG(renderer.output, to: output)
+        return
+    }
+
+    try? FileManager.default.removeItem(at: output)
+    let writer = try AVAssetWriter(outputURL: output, fileType: .mp4)
+    let videoSettings: [String: Any] = [
+        AVVideoCodecKey: AVVideoCodecType.hevc,
+        AVVideoWidthKey: width,
+        AVVideoHeightKey: height,
+        AVVideoColorPropertiesKey: [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+        ],
+        AVVideoCompressionPropertiesKey: [
+            AVVideoAverageBitRateKey: 70_000_000,
+            AVVideoExpectedSourceFrameRateKey: 60,
+            AVVideoMaxKeyFrameIntervalKey: 120,
+        ],
+    ]
+    let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+    let attributes = CVPixelBufferCreationAttributes(pixelFormatType: CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA), size: CVImageSize(width: width, height: height))
+    let video = writer.inputPixelBufferReceiver(for: videoInput, pixelBufferAttributes: attributes)
+
+    let soundtrackURL = output.deletingPathExtension().appendingPathExtension("soundtrack.wav")
+    let report = try await buildSoundtrack(restoredURL: URL(fileURLWithPath: args[4]), tapeURL: directory.appending(path: "before.wav"),
+                                           startSeconds: start, seconds: seconds, wave: waves, output: soundtrackURL)
+    print(String(format: "tape lag %d samples, restored %.2f LUFS, tape %.2f LUFS after %+.2f dB%@, true peak %.2f dBTP",
+                 report.lagSamples, report.restoredLUFS, report.tapeLUFS, report.tapeGainDB, report.limited ? " through the peak limiter" : "", report.truePeak))
+    for change in waves.switches(until: seconds) {
+        print(String(format: "%@ at %.4f s (frame %.2f)", change.toRestored ? "restored" : "tape", change.time, change.time * fps))
+    }
+    let audioAsset: AVURLAsset? = AVURLAsset(url: soundtrackURL)
+    var audioTrack: AVAssetTrack?
+    if let audioAsset { audioTrack = try await audioAsset.loadTracks(withMediaType: .audio).first }
+
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        if let audioAsset {
+            guard let audioTrack else { throw RenderError.setup("no audio track") }
+            let reader = try AVAssetReader(asset: audioAsset)
+            let output = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVLinearPCMBitDepthKey: 32,
+                AVLinearPCMIsFloatKey: true,
+                AVLinearPCMIsNonInterleaved: false,
+                AVLinearPCMIsBigEndianKey: false,
+            ])
+            let provider = reader.outputProvider(for: output)
+            let receiver = writer.inputReceiver(for: AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 44100,
+                AVNumberOfChannelsKey: 2,
+                AVEncoderBitRateKey: 256_000,
+            ]))
+            try writer.start()
+            writer.startSession(atSourceTime: .zero)
+            try reader.start()
+            group.addTask {
+                while let sample = try await provider.next() {
+                    try await receiver.append(sample)
+                }
+                receiver.finish()
+            }
+        } else {
+            try writer.start()
+            writer.startSession(atSourceTime: .zero)
+        }
+        guard let pool = video.pixelBufferPool else { throw RenderError.setup("pixel buffer pool") }
+        for frame in 0..<frames {
+            try Task.checkCancellation()
+            try await draw(frame)
+            let pixels = try pool.makeMutablePixelBuffer()
+            pixels.withUnsafeBuffer { copy(renderer.output, into: $0) }
+            try await video.append(CVReadOnlyPixelBuffer(pixels), with: CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps)))
+            if frame % 600 == 0 { print("frame \(frame)/\(frames)") }
+        }
+        let card = try lineageCard(width: width, height: height)
+        let cardFrames = Int(cardSeconds * fps)
+        for index in 0..<cardFrames {
+            let t = Double(index) / fps
+            let opacity = min(1, t / 0.8, (cardSeconds - t) / 0.8)
+            let pixels = try pool.makeMutablePixelBuffer()
+            pixels.withUnsafeBuffer { drawCard(card, opacity: CGFloat(max(0, opacity)), into: $0) }
+            try await video.append(CVReadOnlyPixelBuffer(pixels), with: CMTime(value: CMTimeValue(frames + index), timescale: CMTimeScale(fps)))
+        }
+        video.finish()
+        try await group.waitForAll()
+    }
+    await writer.finishWriting()
+    if writer.status != .completed { throw writer.error ?? RenderError.setup("finish") }
+    print("wrote \(output.lastPathComponent): \(frames) frames at \(Int(fps)) fps, then \(Int(cardSeconds)) s lineage card")
+}
