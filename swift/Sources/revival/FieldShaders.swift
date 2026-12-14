@@ -89,6 +89,11 @@ let fieldShaderSource = """
         return c / (1.0 + maxComponent(c));
     }
 
+    static float3 encodeSRGB(float3 c) {
+        c = saturate(c);
+        return select(1.055 * pow(c, 1.0 / 2.4) - 0.055, 12.92 * c, c <= 0.0031308);
+    }
+
     static float3 untone(float3 c) {
         return c / max(1.0 - maxComponent(c), 1e-3);
     }
@@ -516,6 +521,6 @@ let fieldShaderSource = """
         float4 hear = mix(hearTape.sample(s, in.uv), hearRestored.sample(s, in.uv), frame.hearing) * 0.9 * saturate(frame.time - 1.0);
         float4 text = (title.sample(s, in.uv) * frame.titleOpacity + credit.sample(s, in.uv) * frame.creditOpacity + hear + labels.sample(s, in.uv) * smoothstep(0.72, 0.97, frame.explode)) * frame.fade;
         c = c * (1.0 - text.a) + text.rgb;
-        return float4(c, 1);
+        return float4(encodeSRGB(c), 1);
     }
     """

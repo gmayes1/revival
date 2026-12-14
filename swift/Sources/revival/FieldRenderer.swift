@@ -184,7 +184,7 @@ final class FieldRenderer {
         let composite = MTL4RenderPipelineDescriptor()
         composite.vertexFunctionDescriptor = function("screenVertex")
         composite.fragmentFunctionDescriptor = function("compositeFragment")
-        composite.colorAttachments[0].pixelFormat = .bgra8Unorm_srgb
+        composite.colorAttachments[0].pixelFormat = .rgba16Float
         compositePipeline = try compiler.makeRenderPipelineState(descriptor: composite)
         func kernel(_ name: String) throws -> any MTLComputePipelineState {
             let d = MTL4ComputePipelineDescriptor()
@@ -285,7 +285,7 @@ final class FieldRenderer {
         bloomNearScratch = try texture(.rgba16Float, nearWidth, nearHeight, [.shaderRead, .shaderWrite])
         bloomWide = try texture(.rgba16Float, nearWidth / 4, nearHeight / 4, [.shaderRead, .shaderWrite])
         bloomWideScratch = try texture(.rgba16Float, nearWidth / 4, nearHeight / 4, [.shaderRead, .shaderWrite])
-        output = try texture(.bgra8Unorm_srgb, width, height, [.renderTarget, .shaderRead], shared: true)
+        output = try texture(.rgba16Float, width, height, [.renderTarget, .shaderRead], shared: true)
         title = try textTexture(device: device, width: width, height: height, lines: titleLines)
         credit = try textTexture(device: device, width: width, height: height, lines: creditLines)
         self.hearTape = try textTexture(device: device, width: width, height: height, lines: hearTape)

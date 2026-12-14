@@ -83,11 +83,13 @@ func drawCard(_ card: CGImage, opacity: CGFloat, into pixels: CVPixelBuffer) {
     CVPixelBufferLockBaseAddress(pixels, [])
     defer { CVPixelBufferUnlockBaseAddress(pixels, []) }
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
-    let info = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    let info =
+        CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue
+        | CGBitmapInfo.byteOrder16Little.rawValue
     guard
         let context = CGContext(
             data: CVPixelBufferGetBaseAddress(pixels), width: CVPixelBufferGetWidth(pixels),
-            height: CVPixelBufferGetHeight(pixels), bitsPerComponent: 8,
+            height: CVPixelBufferGetHeight(pixels), bitsPerComponent: 16,
             bytesPerRow: CVPixelBufferGetBytesPerRow(pixels), space: space, bitmapInfo: info)
     else { return }
     let rect = CGRect(x: 0, y: 0, width: card.width, height: card.height)

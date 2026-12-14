@@ -3,22 +3,25 @@ import AppKit
 import CoreVideo
 import ImageIO
 import UniformTypeIdentifiers
+import VideoToolbox
 
 func writePNG(_ texture: any MTLTexture, to url: URL) throws {
     let width = texture.width
     let height = texture.height
-    var bytes = [UInt8](repeating: 0, count: width * height * 4)
-    texture.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+    var halves = [Float16](repeating: 0, count: width * height * 4)
+    texture.getBytes(&halves, bytesPerRow: width * 8, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
-    let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-    guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+    let info = CGBitmapInfo(
+        rawValue: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue
+            | CGBitmapInfo.byteOrder16Little.rawValue)
+    guard
+        let provider = CGDataProvider(data: halves.withUnsafeBytes { Data($0) } as CFData),
         let image = CGImage(
-            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: space,
-            bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
-        let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+            width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: width * 8,
+            space: space, bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: false,
+            intent: .defaultIntent)
     else { throw RenderError.setup("png") }
-    CGImageDestinationAddImage(destination, image, nil)
-    guard CGImageDestinationFinalize(destination) else { throw RenderError.setup("png write") }
+    try writePNG(image, to: url)
 }
 
 func copy(_ texture: any MTLTexture, into pixelBuffer: CVPixelBuffer) {
@@ -244,25 +247,36 @@ func runVisualize(args all: [String]) async throws {
     }
 
     try? FileManager.default.removeItem(at: output)
-    let writer = try AVAssetWriter(outputURL: output, fileType: .mp4)
-    let videoSettings: [String: Any] = [
-        AVVideoCodecKey: AVVideoCodecType.hevc,
-        AVVideoWidthKey: width,
-        AVVideoHeightKey: height,
-        AVVideoColorPropertiesKey: [
-            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-        ],
-        AVVideoCompressionPropertiesKey: [
-            AVVideoAverageBitRateKey: 70_000_000,
-            AVVideoExpectedSourceFrameRateKey: 60,
-            AVVideoMaxKeyFrameIntervalKey: 120,
-        ],
+    let master = output.pathExtension.lowercased() == "mov"
+    let writer = try AVAssetWriter(outputURL: output, fileType: master ? .mov : .mp4)
+    let colour = [
+        AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+        AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+        AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
     ]
+    let videoSettings: [String: Any] =
+        master
+        ? [
+            AVVideoCodecKey: AVVideoCodecType.proRes422HQ,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoColorPropertiesKey: colour,
+        ]
+        : [
+            AVVideoCodecKey: AVVideoCodecType.hevc,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoColorPropertiesKey: colour,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel,
+                AVVideoAverageBitRateKey: 70_000_000,
+                AVVideoExpectedSourceFrameRateKey: 60,
+                AVVideoMaxKeyFrameIntervalKey: 120,
+            ],
+        ]
     let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
     let attributes = CVPixelBufferCreationAttributes(
-        pixelFormatType: CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA),
+        pixelFormatType: CVPixelFormatType(rawValue: kCVPixelFormatType_64RGBAHalf),
         size: CVImageSize(width: width, height: height))
     let video = writer.inputPixelBufferReceiver(for: videoInput, pixelBufferAttributes: attributes)
 
@@ -302,12 +316,22 @@ func runVisualize(args all: [String]) async throws {
             let receiver = writer.inputReceiver(
                 for: AVAssetWriterInput(
                     mediaType: .audio,
-                    outputSettings: [
-                        AVFormatIDKey: kAudioFormatMPEG4AAC,
-                        AVSampleRateKey: 44100,
-                        AVNumberOfChannelsKey: 2,
-                        AVEncoderBitRateKey: 256_000,
-                    ]))
+                    outputSettings: master
+                        ? [
+                            AVFormatIDKey: kAudioFormatLinearPCM,
+                            AVSampleRateKey: 44100,
+                            AVNumberOfChannelsKey: 2,
+                            AVLinearPCMBitDepthKey: 24,
+                            AVLinearPCMIsFloatKey: false,
+                            AVLinearPCMIsNonInterleaved: false,
+                            AVLinearPCMIsBigEndianKey: false,
+                        ]
+                        : [
+                            AVFormatIDKey: kAudioFormatMPEG4AAC,
+                            AVSampleRateKey: 44100,
+                            AVNumberOfChannelsKey: 2,
+                            AVEncoderBitRateKey: 256_000,
+                        ]))
             try writer.start()
             writer.startSession(atSourceTime: .zero)
             try reader.start()
