@@ -29,8 +29,18 @@ func copy(_ texture: any MTLTexture, into pixelBuffer: CVPixelBuffer) {
         from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
 }
 
+func takeOption(_ name: String, from args: inout [String]) -> String? {
+    guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+    let value = args[i + 1]
+    args.removeSubrange(i...(i + 1))
+    return value
+}
+
 func runVisualize(args all: [String]) async throws {
-    let (song, args) = Song.parse(all)
+    var (song, args) = Song.parse(all)
+    let rowsPerSecond = try takeOption("--rows-per-second", from: &args).map(number) ?? 120
+    let subframes = try takeOption("--subframes", from: &args).map { Int(try number($0)) } ?? 16
+    let shutter = try takeOption("--shutter", from: &args).map(number) ?? 0.5
     guard args.count >= 4 else {
         throw CommandError.usage(
             "revival visualize <stemsDir> <startSeconds> <seconds> <out.mp4|out.png> <audio.wav> [stillSeconds] [--title T] [--part P]"
@@ -43,13 +53,15 @@ func runVisualize(args all: [String]) async throws {
     let fps = 60.0
     let width = 3840
     let height = 2160
-    let aheadRows = 420
-    let behindRows = 480
+    let behindSeconds = 8.0
+    let aheadRows = Int((7 * rowsPerSecond).rounded())
+    let behindRows = Int((behindSeconds * rowsPerSecond).rounded())
+    let behindFrames = Int(behindSeconds * fps)
     let cardSeconds = 9.0
     let frames = Int(seconds * fps)
     let field = try buildSoundField(
-        directory: directory, startSeconds: start - Double(behindRows) / fps, rows: frames + aheadRows + behindRows + 1,
-        fps: fps, bands: 256)
+        directory: directory, startSeconds: start - behindSeconds,
+        rows: Int((seconds * rowsPerSecond).rounded(.up)) + aheadRows + behindRows + 4, fps: rowsPerSecond, bands: 256)
     let shadow = NSShadow()
     shadow.shadowColor = NSColor(white: 0, alpha: 0.85)
     shadow.shadowBlurRadius = 18
@@ -102,8 +114,10 @@ func runVisualize(args all: [String]) async throws {
         throw CommandError.usage("visualize needs the audio file to find the beats")
     }
     let timeline = try await analyzeTimeline(URL(fileURLWithPath: args[4]))
-    let clock = BeatClock(
-        onsets: detectOnsets(try readAudio(URL(fileURLWithPath: args[4]))), bars: timeline.bars, fps: fps)
+    let onsets = detectShowOnsets(
+        mix: try readAudio(URL(fileURLWithPath: args[4])),
+        drums: try readAudio(directory.appending(path: "ft_drums.wav")), drumsOffset: start)
+    let clock = BeatClock(onsets: onsets, bars: timeline.bars)
     let bars = timeline.bars
     let plan = ShowPlan(timeline: timeline, seconds: seconds)
     print(plan.describe())
@@ -114,8 +128,8 @@ func runVisualize(args all: [String]) async throws {
             retimed(
                 flightPath, anchors: [(0, 0), (43.29, plan.explodeStart), (50.93, plan.collapseEnd), (120, seconds)]),
             to: bars))
-    let waves = RestorationWave(hits: hits, tapeStarts: tapeStarts, fps: fps, behindRows: behindRows)
-    let track = waves.track(frames: frames, nowRow: behindRows)
+    let waves = RestorationWave(hits: hits, tapeStarts: tapeStarts, fps: fps, behindRows: behindFrames)
+    let track = waves.track(frames: frames + 2, nowRow: behindFrames)
     let dot = "\u{25CF} "
     func hearingLines(_ heading: String, _ detail: String, _ color: NSColor) -> [TextLine] {
         let line = NSMutableAttributedString()
@@ -142,8 +156,8 @@ func runVisualize(args all: [String]) async throws {
         (panelY + Float(panelHeight)) / Float(height))
     let renderer = try FieldRenderer(
         field: field, wave: track, peakCrest: waves.peakCrest, panelWidth: panelWidth, panelHeight: panelHeight,
-        renderWidth: width / 2, renderHeight: height / 2, outputWidth: width, outputHeight: height,
-        aheadRows: aheadRows, behindRows: behindRows, title: titleLines, credit: creditLines, hearTape: hearTape,
+        width: width, height: height, aheadRows: aheadRows, behindRows: behindRows, subframes: subframes,
+        shutter: shutter, title: titleLines, credit: creditLines, hearTape: hearTape,
         hearRestored: hearRestored)
     func state(_ frame: Int) -> CameraState { camera(at: Float(frame) / Float(fps), path: path) }
     func smooth(_ x: Double) -> Double {
@@ -207,10 +221,15 @@ func runVisualize(args all: [String]) async throws {
         let e = Float(explode(time))
         let g = Float(gainMix(time))
         if e > 0.001 { try drawLabels(frame, e: e, g: g) }
+        let moments = renderer.momentTimes(frame: frame, fps: fps).map { m in
+            SceneMoment(
+                time: m, camera: camera(at: Float(m), path: path),
+                front: Float(m * fps + Double(behindFrames) + waves.lead(at: m)), crest: waves.crest(at: m),
+                beat: clock.state(at: m), hearing: Float(restoredWeight(waves.lead(at: m))),
+                explode: Float(explode(m)), gainMix: Float(gainMix(m)))
+        }
         try await renderer.render(
-            frame: frame, state: state(frame), totalFrames: frames, panelRect: panelRect, panelOpacity: opacity,
-            hearing: Float(restoredWeight(waves.lead(at: time))), explode: e, gainMix: g,
-            beat: clock.state(at: time), previousBeat: clock.state(at: time - 1 / fps))
+            moments: moments, frameTime: time, totalSeconds: seconds, panelRect: panelRect, panelOpacity: opacity)
     }
 
     if output.pathExtension.lowercased() == "png" {
@@ -219,9 +238,7 @@ func runVisualize(args all: [String]) async throws {
             try writePNG(try lineageCard(width: width, height: height, subject: song.credit), to: output)
             return
         }
-        for frame in max(0, target - 48)...target {
-            try await draw(frame)
-        }
+        try await draw(target)
         try writePNG(renderer.output, to: output)
         return
     }

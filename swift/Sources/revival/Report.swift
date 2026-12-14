@@ -1,7 +1,10 @@
 import Foundation
 import simd
 
-func runSyncReport(args: [String]) async throws {
+func runSyncReport(args all: [String]) async throws {
+    var args = all
+    let drumsPath = takeOption("--drums", from: &args)
+    let drumsOffset = try takeOption("--offset", from: &args).map(number) ?? 10
     guard args.count >= 2 else { throw CommandError.usage("revival syncreport <audio.wav> <out.csv> [seconds]") }
     let seconds = args.count > 2 ? try number(args[2]) : 120
     let fps = 60.0
@@ -13,8 +16,12 @@ func runSyncReport(args: [String]) async throws {
             retimed(
                 flightPath, anchors: [(0, 0), (43.29, plan.explodeStart), (50.93, plan.collapseEnd), (120, seconds)]),
             to: timeline.bars))
-    let onsets = detectOnsets(try readAudio(URL(fileURLWithPath: args[0])))
-    let clock = BeatClock(onsets: onsets, bars: timeline.bars, fps: fps)
+    let mix = try readAudio(URL(fileURLWithPath: args[0]))
+    let onsets =
+        try drumsPath.map {
+            detectShowOnsets(mix: mix, drums: try readAudio(URL(fileURLWithPath: $0)), drumsOffset: drumsOffset)
+        } ?? detectOnsets(mix)
+    let clock = BeatClock(onsets: onsets, bars: timeline.bars)
     try (["seconds,strength"] + onsets.map { String(format: "%.4f,%.3f", $0.time, $0.strength) }).joined(
         separator: "\n"
     ).write(toFile: args[1] + ".onsets.csv", atomically: true, encoding: .utf8)

@@ -10,10 +10,7 @@ struct BeatClock {
     let beats: [Double]
     let strengths: [Float]
     let rippleSpeed: Float = 5.5
-    let halfFrame: Double
-
-    init(onsets: [Onset], bars: [Double], fps: Double) {
-        halfFrame = 0.5 / fps
+    init(onsets: [Onset], bars: [Double]) {
         beats = onsets.map(\.time)
         strengths = onsets.map { onset in
             let onBar = bars.contains { abs($0 - onset.time) < 0.05 }
@@ -22,7 +19,7 @@ struct BeatClock {
     }
 
     func state(at t: Double) -> BeatState {
-        guard let i = beats.lastIndex(where: { $0 <= t + halfFrame }) else {
+        guard let i = beats.lastIndex(where: { $0 <= t }) else {
             return BeatState(rippleRadius: 0, rippleAmp: 0, pulse: 0)
         }
         let age = Float(max(0, t - beats[i]))

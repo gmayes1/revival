@@ -1,7 +1,7 @@
 import AVFoundation
 import MusicUnderstanding
 
-struct MusicTimeline: Sendable {
+struct MusicTimeline: Sendable, Codable {
     let beats: [Double]
     let bars: [Double]
     let bpm: Float?
@@ -12,6 +12,16 @@ struct MusicTimeline: Sendable {
 }
 
 func analyzeTimeline(_ url: URL) async throws -> MusicTimeline {
+    let cache = URL(fileURLWithPath: url.path + ".timeline.json")
+    if let data = try? Data(contentsOf: cache) {
+        return try JSONDecoder().decode(MusicTimeline.self, from: data)
+    }
+    let timeline = try await analyzeTimelineFresh(url)
+    try JSONEncoder().encode(timeline).write(to: cache)
+    return timeline
+}
+
+func analyzeTimelineFresh(_ url: URL) async throws -> MusicTimeline {
     let session = try await MusicUnderstandingSession(asset: AVURLAsset(url: url))
     let result = try await session.analyze(for: [.rhythm, .structure, .instrumentActivity])
     guard let rhythm = result.rhythm else { throw RenderError.setup("no rhythm result") }
@@ -30,7 +40,7 @@ func analyzeTimeline(_ url: URL) async throws -> MusicTimeline {
 
 func runRhythm(args: [String]) async throws {
     guard let path = args.first else { throw CommandError.usage("revival rhythm <audio>") }
-    let t = try await analyzeTimeline(URL(fileURLWithPath: path))
+    let t = try await analyzeTimelineFresh(URL(fileURLWithPath: path))
     func list(_ v: [Double]) -> String { v.map { String(format: "%.2f", $0) }.joined(separator: " ") }
     print("bpm \(t.bpm.map { String($0) } ?? "none")  beats \(t.beats.count)  bars \(t.bars.count)")
     print("bars: \(list(t.bars))")

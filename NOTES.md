@@ -79,3 +79,23 @@ Changes:
 - End to end on the delivered St. Stephen file, the correlation between brightness rises and audio attacks went from 0.21 to 0.34 at the line and 0.20 to 0.39 for the whole frame, peak still at lag 0.
 
 MusicUnderstanding's rhythm and structure results vary a little between runs, so camera retiming and bar accents can shift by a few milliseconds from one render to the next; onsets are repeatable.
+
+## Native 4K, motion blur, finer terrain, drum onsets (2026-12-13)
+
+Renderer:
+
+- MetalFX is gone. The scene renders at 3840×2160 and each frame is the average of 16 sub-frames in linear light, each with its own Halton sub-pixel offset and its own time across a 180° shutter, so moving lines blur along their path and edges are antialiased. Text and panels are drawn after the average, so they stay sharp. Line widths scale with the output (2 px per 1080p pixel).
+- The terrain scrolls at 120 rows per second instead of 60, by fractional row offsets, so the scroll no longer steps one row per frame. Wave lead, crest shape and fades keep their old units, so the Lean wave proofs still apply.
+- The terrain spectrum uses a 4096-point window below 160 Hz, 2048 from 160 to 640 Hz and 1024 above, crossfaded over half an octave, with each band's gain matched to the 4096 window over the clip.
+- MusicUnderstanding results are cached next to the audio (`<audio>.timeline.json`), so re-renders use the same plan.
+- Render time for St. Stephen (7200 frames plus the card) went from about 2 min to 6 min.
+- Frame-to-frame change on the delivered file: median 7.70 to 6.54 (grey levels at 960×540), 99th percentile 14.64 to 12.42.
+
+Onsets:
+
+- Flashes now come from the separated drum stem (`revival onsets --mode drums`): per-band SuperFlux (30–150 Hz, 150 Hz–4 kHz, 4–16 kHz at half weight, n = 1024, hop 128, flux against a one-bin max filter two frames back), peaks gated by summed flux (10% of its 99.5th percentile), bands merged within 30 ms, 90 ms minimum gap, +4.8 ms calibration. Where the drums are more than 24 dB under their loud level, mix onsets fill in at 0.6 strength (`--mode show`).
+- Evaluation: synthetic kicks, snares, hats and toms at known times mixed at real drum level into the non-drum stems of St. Stephen (tuning) and China Cat Sunflower (held out), then separated again with htdemucs_ft. At ±30 ms, unmasked:
+  - St. Stephen bed: old mix detector P 0.63 R 0.92 F 0.75, timing +3.4 ms (abs 4.3); drum detector P 1.00 R 0.94 F 0.97, +0.4 ms (abs 1.6).
+  - China Cat bed: old P 0.66 R 0.91 F 0.76, +3.6 ms (abs 4.2); drum detector P 0.99 R 0.90 F 0.94, +0.3 ms (abs 1.3).
+- End to end on the delivered St. Stephen file, brightness rises against drum-stem attacks went from 0.23 to 0.29 at the line and 0.29 to 0.36 for the whole frame (lag 0; the whole frame peaks at 0.38 one frame later). Against full-mix attacks they fell from 0.34 to 0.19 and 0.39 to 0.23, as expected now that guitar and vocal attacks no longer flash.
+- Finer terrain, on a numpy model of the band energies rather than the Swift field: correlation of terrain rises with drum hits went from 0.13 to 0.17 (640 Hz–4.5 kHz) and 0.16 to 0.18 (160–640 Hz).

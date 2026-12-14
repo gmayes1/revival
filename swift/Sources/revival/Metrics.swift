@@ -67,7 +67,7 @@ final class MetricPanels {
         context.setStrokeColor(CGColor(gray: 1, alpha: 0.14))
         context.setLineWidth(2)
         context.strokePath()
-        let row = frame + behindRows
+        let row = Int((Double(frame) / 60 * field.fps).rounded()) + behindRows
         switch panel {
         case .speed: drawSpeed(t: t)
         case .spectrum: drawSpectrum(row: row)
@@ -186,8 +186,8 @@ final class MetricPanels {
         header(
             "What changed, band by band",
             "Grey: the tape. Colour: restored. Level-matched over 40 Hz–4.5 kHz, so this is balance.")
-        let after = meanLevels(field.afterLevels, row: row, span: 30)
-        let before = meanLevels(field.beforeLevels, row: row, span: 30)
+        let after = meanLevels(field.afterLevels, row: row, span: Int(field.fps / 2))
+        let before = meanLevels(field.beforeLevels, row: row, span: Int(field.fps / 2))
         let plot = CGRect(x: 150, y: 300, width: CGFloat(width) - 230, height: CGFloat(height) - 510)
         let floorDB = top - 60
         let ceilingDB = top + 4
@@ -237,8 +237,8 @@ final class MetricPanels {
             ("Low end", "45–110 Hz", 45, 110), ("Room boom", "130–260 Hz", 130, 260),
             ("Voice", "300 Hz–1 kHz", 300, 1000), ("Presence", "2–4.5 kHz", 2000, 4500),
         ]
-        let after2 = meanLevels(field.afterLevels, row: row, span: 90)
-        let before2 = meanLevels(field.beforeLevels, row: row, span: 90)
+        let after2 = meanLevels(field.afterLevels, row: row, span: Int(field.fps * 1.5))
+        let before2 = meanLevels(field.beforeLevels, row: row, span: Int(field.fps * 1.5))
         let column = (CGFloat(width) - 140) / CGFloat(readouts.count)
         for (i, r) in readouts.enumerated() {
             let d = change(after2, before2, r.2, r.3)
@@ -266,7 +266,7 @@ final class MetricPanels {
         func length(_ db: Float) -> CGFloat {
             CGFloat((min(max(db, floorDB), ceilingDB) - floorDB) / (ceilingDB - floorDB)) * barWidth
         }
-        let first = max(0, row - 24)
+        let first = max(0, row - Int(field.fps * 0.4))
         for (i, stem) in stemPalette.enumerated() {
             let levels = field.stemLevels[i]
             let window = Array(levels[first...row])

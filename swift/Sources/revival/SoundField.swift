@@ -52,9 +52,9 @@ func logBandFilterbank(bins: Int, binHz: Double, bands: Int, lowHz: Double, high
 }
 
 func bandEnergies(
-    _ mono: [Float], rate: Double, startSeconds: Double, rows: Int, fps: Double, filterbank: [Float], bands: Int
+    _ mono: [Float], rate: Double, startSeconds: Double, rows: Int, fps: Double, filterbank: [Float], bands: Int,
+    log2n: Int = 12
 ) -> [Float] {
-    let log2n = 12
     let n = 1 << log2n
     let bins = n / 2 + 1
     let fft = ComplexFFT(log2n: log2n)
@@ -79,6 +79,79 @@ func bandEnergies(
     var energies = [Float](repeating: 0, count: rows * bands)
     vDSP_mmul(power, 1, filterbank, 1, &energies, 1, vDSP_Length(rows), vDSP_Length(bands), vDSP_Length(bins))
     return energies
+}
+
+struct MultiResolution {
+    let bands: Int
+    let lowHz: Double
+    let highHz: Double
+    let rate: Double
+    let windows: [(log2n: Int, filterbank: [Float])]
+    let choice: [[Float]]
+
+    init(bands: Int, lowHz: Double, highHz: Double, rate: Double) {
+        self.bands = bands
+        self.lowHz = lowHz
+        self.highHz = highHz
+        self.rate = rate
+        let sizes = [12, 11, 10]
+        windows = sizes.map { log2n in
+            let n = 1 << log2n
+            return (
+                log2n,
+                logBandFilterbank(bins: n / 2 + 1, binHz: rate / Double(n), bands: bands, lowHz: lowHz, highHz: highHz)
+            )
+        }
+        let ratio = pow(highHz / lowHz, 1 / Double(bands - 1))
+        let crossovers = [160.0, 640.0]
+        choice = (0..<sizes.count).map { w in
+            (0..<bands).map { band in
+                let octave = log2(lowHz * pow(ratio, Double(band)))
+                func step(_ hz: Double) -> Double {
+                    let x = min(1, max(0, (octave - log2(hz)) / 0.5 + 0.5))
+                    return x * x * (3 - 2 * x)
+                }
+                let a = step(crossovers[0])
+                let b = step(crossovers[1])
+                let weights = [1 - a, a * (1 - b), a * b]
+                return Float(weights[w])
+            }
+        }
+    }
+
+    func energies(_ mono: [Float], startSeconds: Double, rows: Int, fps: Double) -> [Float] {
+        var result = [Float](repeating: 0, count: rows * bands)
+        var reference = [Float]()
+        for (w, window) in windows.enumerated() {
+            var e = bandEnergies(
+                mono, rate: rate, startSeconds: startSeconds, rows: rows, fps: fps, filterbank: window.filterbank,
+                bands: bands, log2n: window.log2n)
+            if w == 0 {
+                reference = columnSums(e, rows: rows, bands: bands)
+            } else {
+                let sums = columnSums(e, rows: rows, bands: bands)
+                let gain = zip(reference, sums).map { $1 > 0 ? $0 / $1 : 0 }
+                for row in 0..<rows {
+                    let range = row * bands..<(row + 1) * bands
+                    e.replaceSubrange(range, with: vDSP.multiply(Array(e[range]), gain))
+                }
+            }
+            for row in 0..<rows {
+                let range = row * bands..<(row + 1) * bands
+                result.replaceSubrange(
+                    range, with: vDSP.add(Array(result[range]), vDSP.multiply(Array(e[range]), choice[w])))
+            }
+        }
+        return result
+    }
+}
+
+func columnSums(_ values: [Float], rows: Int, bands: Int) -> [Float] {
+    var sums = [Float](repeating: 0, count: bands)
+    for row in 0..<rows {
+        sums = vDSP.add(sums, values[row * bands..<(row + 1) * bands])
+    }
+    return sums
 }
 
 func frameLevels(_ mono: [Float], rate: Double, startSeconds: Double, rows: Int, fps: Double) -> [Float] {
@@ -129,11 +202,9 @@ func buildSoundField(directory: URL, startSeconds: Double, rows: Int, fps: Doubl
     let lowHz = 40.0
     let highHz = 4500.0
     let mix = try readAudio(directory.appending(path: "mix.wav"))
-    let binHz = mix.rate / 4096
-    let filterbank = logBandFilterbank(bins: 2049, binHz: binHz, bands: bands, lowHz: lowHz, highHz: highHz)
+    let analysis = MultiResolution(bands: bands, lowHz: lowHz, highHz: highHz, rate: mix.rate)
     let mixMono = monoMix(mix.channels)
-    let mixEnergy = bandEnergies(
-        mixMono, rate: mix.rate, startSeconds: startSeconds, rows: rows, fps: fps, filterbank: filterbank, bands: bands)
+    let mixEnergy = analysis.energies(mixMono, startSeconds: startSeconds, rows: rows, fps: fps)
     let mixLevels = vDSP.amplitudeToDecibels(vDSP.add(1e-12, mixEnergy), zeroReference: 1)
     let floor = percentile(mixLevels, 0.15)
     let top = percentile(mixLevels, 0.998)
@@ -145,9 +216,7 @@ func buildSoundField(directory: URL, startSeconds: Double, rows: Int, fps: Doubl
 
     let original = try readAudio(directory.appending(path: "before.wav"))
     let originalMono = monoMix(original.channels)
-    let originalEnergy = bandEnergies(
-        originalMono, rate: original.rate, startSeconds: startSeconds, rows: rows, fps: fps, filterbank: filterbank,
-        bands: bands)
+    let originalEnergy = analysis.energies(originalMono, startSeconds: startSeconds, rows: rows, fps: fps)
     let gain = sqrt(vDSP.sum(mixEnergy) / vDSP.sum(originalEnergy))
     let beforeLevels = vDSP.amplitudeToDecibels(
         vDSP.add(1e-12, vDSP.multiply(gain * gain, originalEnergy)), zeroReference: 1)
@@ -164,9 +233,7 @@ func buildSoundField(directory: URL, startSeconds: Double, rows: Int, fps: Doubl
         let audio = try readAudio(directory.appending(path: stem.file))
         let mono = monoMix(audio.channels)
         stemLevels.append(frameLevels(mono, rate: audio.rate, startSeconds: startSeconds, rows: rows, fps: fps))
-        let energy = bandEnergies(
-            mono, rate: audio.rate, startSeconds: startSeconds, rows: rows, fps: fps, filterbank: filterbank,
-            bands: bands)
+        let energy = analysis.energies(mono, startSeconds: startSeconds, rows: rows, fps: fps)
         let tapeLayer = smoothField(
             shape(vDSP.amplitudeToDecibels(vDSP.add(1e-12, energy), zeroReference: 1)), rows: rows, bands: bands)
         let remixLayer = smoothField(

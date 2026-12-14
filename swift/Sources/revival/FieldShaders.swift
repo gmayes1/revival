@@ -16,27 +16,23 @@ let fieldShaderSource = """
 
     struct Frame {
         float4x4 viewProjection;
-        float4x4 previousViewProjection;
         float4 camera;
         float2 jitter;
-        uint rowBase;
+        int rowBase;
         uint rows;
         uint cols;
-        uint nowRow;
+        float nowRow;
         float rowSpacing;
         float width;
         float heightScale;
         float time;
         float pastDecay;
-        float previousPastDecay;
         float titleOpacity;
         float creditOpacity;
         float fade;
         float ghostOpacity;
         float front;
-        float previousFront;
         float crest;
-        float previousCrest;
         float4 panelRect;
         float panelOpacity;
         float projectionX;
@@ -44,18 +40,17 @@ let fieldShaderSource = """
         float peakCrest;
         float rippleRadius;
         float rippleAmp;
-        float previousRippleRadius;
-        float previousRippleAmp;
         float pulse;
         float hearing;
         float explode;
         float gainMix;
+        float rowUnit;
+        float clock60;
+        float subframes;
     };
 
     struct FieldOut {
         float4 position [[position]];
-        float4 current;
-        float4 previous;
         float3 world;
         float3 color;
         float row;
@@ -67,13 +62,10 @@ let fieldShaderSource = """
 
     struct SceneOut {
         float4 color [[color(0)]];
-        float2 motion [[color(1)]];
     };
 
     struct ParticleOut {
         float4 position [[position]];
-        float4 current;
-        float4 previous;
         float2 corner;
         float3 color;
         float alpha;
@@ -81,9 +73,9 @@ let fieldShaderSource = """
 
     struct ParticleScene {
         float4 color [[color(0)]];
-        float2 motion [[color(1)]];
-        float reactive [[color(2)]];
     };
+
+    constant float lineScale = 2.0;
 
     static float settle(float h, float behind, float decay) {
         return h * exp(-behind * behind / (2.0 * decay * decay));
@@ -101,13 +93,8 @@ let fieldShaderSource = """
         return c / max(1.0 - maxComponent(c), 1e-3);
     }
 
-    static float2 screenUV(float4 clip) {
-        float2 ndc = clip.xy / clip.w;
-        return float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    }
-
     static float rowLines(float row, float absoluteRow) {
-        float rowWidth = max(fwidth(row), 1e-4);
+        float rowWidth = max(fwidth(row) * lineScale, 1e-4);
         float lod = log2(max(rowWidth * 5.0, 1.0));
         float level = floor(lod);
         float blend = lod - level;
@@ -119,7 +106,7 @@ let fieldShaderSource = """
     }
 
     static float columnLines(float column) {
-        float width = max(fwidth(column), 1e-4);
+        float width = max(fwidth(column) * lineScale, 1e-4);
         float d = abs(column / 4.0 - round(column / 4.0)) * 4.0 / width;
         return (1.0 - smoothstep(0.4, 1.3, d)) * (1.0 - smoothstep(0.5, 1.5, width));
     }
@@ -192,11 +179,11 @@ let fieldShaderSource = """
     static WavePoint wavePoint(constant Frame& frame, device const float* after, device const float* before,
                                float dataRow, float relativeRow, float column, float front, float crest, float decay,
                                float rippleRadius, float rippleAmp) {
-        float d = front - dataRow;
+        float d = front - dataRow * frame.rowUnit;
         float restored = smoothstep(-3.0, 14.0, d);
         float a = sampleHeight(after, frame.cols, frame.rows, dataRow, column);
         float b = sampleHeight(before, frame.cols, frame.rows, dataRow, column);
-        float h = settle(mix(b, a, restored), max(-relativeRow, 0.0), decay);
+        float h = settle(mix(b, a, restored), max(-relativeRow, 0.0) * frame.rowUnit, decay);
         float bump = crestShape(d);
         float lift = crest * bump * (0.45 + 1.1 * h);
         float lean = crest * 1.25 * smoothstep(0.25, 1.0, bump) * (0.35 + h);
@@ -222,14 +209,11 @@ let fieldShaderSource = """
         float row = float(vid / vertexColumns) / float(rowSteps);
         float column = float(vid % vertexColumns) / float(columnSteps);
         float dataRow = float(frame.rowBase) + row;
-        float relative = row - float(frame.nowRow);
+        float relative = row - frame.nowRow;
         WavePoint now = wavePoint(frame, heights, before, dataRow, relative, column, frame.front, frame.crest, frame.pastDecay, frame.rippleRadius, frame.rippleAmp);
-        WavePoint then = wavePoint(frame, heights, before, dataRow, relative + 1.0, column, frame.previousFront, frame.previousCrest, frame.previousPastDecay, frame.previousRippleRadius, frame.previousRippleAmp);
         FieldOut out;
-        out.current = frame.viewProjection * float4(now.position, 1);
-        out.previous = frame.previousViewProjection * float4(then.position, 1);
-        out.position = out.current;
-        out.position.xy += frame.jitter * out.current.w;
+        out.position = frame.viewProjection * float4(now.position, 1);
+        out.position.xy += frame.jitter * out.position.w;
         out.world = now.position;
         out.color = sampleColor(colors, frame.cols, frame.rows, dataRow, column);
         out.row = row;
@@ -255,12 +239,12 @@ let fieldShaderSource = """
         float3 c = mix(surface, ridge, line) * (1.0 - 0.8 * frame.explode);
         float foam = saturate(in.foam);
         c += float3(1.0, 0.97, 0.93) * foam * foam * (0.06 + 2.0 * line + 0.5 * h);
-        float now = in.row - float(frame.nowRow);
+        float now = in.row - frame.nowRow;
         if (now < 0) {
             c *= 0.75;
         }
-        float rowWidth = max(fwidth(in.row), 1e-4);
-        c *= 1.0 + frame.pulse * 1.6 * exp(-abs(now) / 5.0);
+        float rowWidth = max(fwidth(in.row) * lineScale, 1e-4);
+        c *= 1.0 + frame.pulse * 1.6 * exp(-abs(now * frame.rowUnit) / 5.0);
         float playhead = 1.0 - smoothstep(0.6 + 1.2 * frame.pulse, 1.8 + 2.0 * frame.pulse, abs(now) / rowWidth);
         c = mix(c, float3(1.0, 0.97, 0.92) * (0.5 + 2.4 * h) * (1.0 + 2.5 * frame.pulse), playhead);
         float edge = 0.5 * frame.width - abs(in.world.x);
@@ -269,7 +253,6 @@ let fieldShaderSource = """
         c = mix(float3(0.004, 0.005, 0.009), c, fog);
         SceneOut out;
         out.color = float4(tone(c), 1);
-        out.motion = screenUV(in.previous) - screenUV(in.current);
         return out;
     }
 
@@ -286,7 +269,6 @@ let fieldShaderSource = """
         alpha *= smoothstep(0.0, 0.7, edge) * exp(-distance * 0.16);
         SceneOut out;
         out.color = float4(tone(grey) * alpha, alpha);
-        out.motion = float2(0);
         return out;
     }
 
@@ -315,10 +297,10 @@ let fieldShaderSource = """
         float row = float(vid / vertexColumns) / float(rowSteps);
         float column = float(vid % vertexColumns) / float(columnSteps);
         float dataRow = float(frame.rowBase) + row;
-        float relative = row - float(frame.nowRow);
+        float relative = row - frame.nowRow;
         device const float2* layer = layers + iid * frame.rows * frame.cols;
-        float h = settle(sampleLayer(layer, frame.cols, frame.rows, dataRow, column, frame.gainMix), max(-relative, 0.0), frame.pastDecay);
-        float restored = smoothstep(-3.0, 14.0, frame.front - dataRow);
+        float h = settle(sampleLayer(layer, frame.cols, frame.rows, dataRow, column, frame.gainMix), max(-relative, 0.0) * frame.rowUnit, frame.pastDecay);
+        float restored = smoothstep(-3.0, 14.0, frame.front - dataRow * frame.rowUnit);
         float x = (column / float(frame.cols - 1) - 0.5) * frame.width;
         float3 p = float3(x, h * frame.heightScale + layerLift(frame, iid), -relative * frame.rowSpacing);
         LayerOut out;
@@ -329,7 +311,7 @@ let fieldShaderSource = """
         out.row = row;
         out.column = column;
         out.height = h;
-        out.alpha = smoothstep(0.0, 0.25, frame.explode) * restored * smoothstep(-130.0, -90.0, relative) * (1.0 - smoothstep(170.0, 210.0, relative));
+        out.alpha = smoothstep(0.0, 0.25, frame.explode) * restored * smoothstep(-130.0, -90.0, relative * frame.rowUnit) * (1.0 - smoothstep(170.0, 210.0, relative * frame.rowUnit));
         return out;
     }
 
@@ -338,8 +320,8 @@ let fieldShaderSource = """
         float line = max(rowLines(in.row, in.row + float(frame.rowBase)), 0.3 * columnLines(in.column));
         float h = in.height;
         float3 c = in.color * mix(0.07 + 0.12 * h, 0.16 + 2.4 * pow(h, 1.5), line);
-        float now = in.row - float(frame.nowRow);
-        float rowWidth = max(fwidth(in.row), 1e-4);
+        float now = in.row - frame.nowRow;
+        float rowWidth = max(fwidth(in.row) * lineScale, 1e-4);
         float playhead = 1.0 - smoothstep(0.6, 1.8, abs(now) / rowWidth);
         c = mix(c, in.color * (0.8 + 3.0 * h) + 0.25, playhead);
         float alpha = in.alpha * mix(0.12, 0.9, max(line, playhead));
@@ -348,8 +330,6 @@ let fieldShaderSource = """
         if (alpha < 0.003) discard_fragment();
         ParticleScene out;
         out.color = float4(tone(c) * alpha, alpha);
-        out.motion = float2(0);
-        out.reactive = saturate(alpha * 0.7);
         return out;
     }
 
@@ -363,7 +343,7 @@ let fieldShaderSource = """
                                 float2 birth, float2 birthNext, float dataRow, float relativeRow, float column,
                                 float age, float3 kick) {
         WavePoint p = wavePoint(frame, after, before, dataRow, relativeRow, column, birth.x, birth.y, 10000.0, 0.0, 0.0);
-        float speed = (birthNext.x - birth.x) * 60.0 * frame.rowSpacing;
+        float speed = (birthNext.x - birth.x) * 60.0 * frame.rowSpacing / frame.rowUnit;
         float3 velocity = float3(kick.x, kick.y, -speed * kick.z);
         return p.position + velocity * age + float3(0, -1.6 * age * age, 0);
     }
@@ -375,13 +355,11 @@ let fieldShaderSource = """
                                    device const float2* track [[buffer(3)]]) {
         float life = 0.55 + 0.6 * hash(iid * 7u + 3u);
         float lifeFrames = life * 60.0;
-        float ageFrames = fmod(float(frame.rowBase) + hash(iid * 7u + 1u) * lifeFrames, lifeFrames);
-        float birthFrame = float(frame.rowBase) - floor(ageFrames);
-        int index = int(birthFrame) + 1;
+        float ageFrames = fmod(frame.clock60 + 600.0 + hash(iid * 7u + 1u) * lifeFrames, lifeFrames);
+        float birthFrame = frame.clock60 - ageFrames;
+        int index = int(floor(birthFrame)) + 1;
         ParticleOut out;
         out.position = float4(0, 0, -2, 1);
-        out.current = out.position;
-        out.previous = out.position;
         out.corner = float2(0);
         out.color = float3(0);
         out.alpha = 0;
@@ -391,20 +369,18 @@ let fieldShaderSource = """
         float strength = birth.y / frame.peakCrest;
         if (strength < 0.08) return out;
         float column = hash(iid * 7u + 2u) * float(frame.cols - 1);
-        float dataRow = birth.x - 6.0 + (hash(iid * 7u + 4u) - 0.5) * 6.0;
-        float age = floor(ageFrames) / 60.0;
+        float dataRow = (birth.x - 6.0 + (hash(iid * 7u + 4u) - 0.5) * 6.0) / frame.rowUnit;
+        float age = ageFrames / 60.0;
         float3 kick = float3((hash(iid * 7u + 5u) - 0.5) * 0.5, 0.35 + 0.9 * hash(iid * 7u + 6u), 0.55 + 0.5 * hash(iid * 7u + 0u));
-        float relativeNow = dataRow - float(frame.rowBase) - float(frame.nowRow);
+        float relativeNow = dataRow - float(frame.rowBase) - frame.nowRow;
         float3 p = sprayPosition(frame, heights, before, birth, birthNext, dataRow, relativeNow, column, age, kick);
-        float3 q = age >= 1.0 / 60.0 ? sprayPosition(frame, heights, before, birth, birthNext, dataRow, relativeNow + 1.0, column, age - 1.0 / 60.0, kick) : p;
         const float2 corners[6] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(1, -1), float2(1, 1), float2(-1, 1) };
         float2 corner = corners[vid];
         float size = (0.0045 + 0.004 * hash(iid * 7u + 8u)) * clamp(length(p - frame.camera.xyz) / 2.0, 0.12, 1.0);
-        out.current = frame.viewProjection * float4(p, 1);
-        out.previous = frame.previousViewProjection * float4(q, 1);
-        out.position = out.current;
+        out.position = frame.viewProjection * float4(p, 1);
+        float w = out.position.w;
         out.position.xy += corner * size * float2(frame.projectionX, frame.projectionY);
-        out.position.xy += frame.jitter * out.current.w;
+        out.position.xy += frame.jitter * w;
         out.corner = corner;
         float fadeLife = 1.0 - age / life;
         out.alpha = 0.8 * strength * fadeLife * fadeLife;
@@ -418,9 +394,29 @@ let fieldShaderSource = """
         if (a < 0.01) discard_fragment();
         ParticleScene out;
         out.color = float4(tone(in.color * 2.2) * a, a);
-        out.motion = screenUV(in.previous) - screenUV(in.current);
-        out.reactive = saturate(a * 1.5);
         return out;
+    }
+
+    kernel void accumulateFirst(texture2d<float> source [[texture(0)]],
+                                texture2d<float, access::write> sum [[texture(1)]],
+                                uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= sum.get_width() || gid.y >= sum.get_height()) return;
+        sum.write(float4(untone(max(source.read(gid).rgb, 0.0)), 1), gid);
+    }
+
+    kernel void accumulate(texture2d<float> source [[texture(0)]],
+                           texture2d<float, access::read_write> sum [[texture(1)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= sum.get_width() || gid.y >= sum.get_height()) return;
+        sum.write(sum.read(gid) + float4(untone(max(source.read(gid).rgb, 0.0)), 1), gid);
+    }
+
+    kernel void resolve(texture2d<float> sum [[texture(0)]],
+                        texture2d<float, access::write> target [[texture(1)]],
+                        constant Frame& frame [[buffer(0)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= target.get_width() || gid.y >= target.get_height()) return;
+        target.write(float4(tone(sum.read(gid).rgb / frame.subframes), 1), gid);
     }
 
     kernel void bloomExtract(texture2d<float> source [[texture(0)]],
