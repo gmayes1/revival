@@ -100,3 +100,13 @@ Onsets:
 - End to end on the delivered St. Stephen file, brightness rises against drum-stem attacks went from 0.23 to 0.29 at the line and 0.29 to 0.36 for the whole frame (lag 0; the whole frame peaks at 0.38 one frame later). Against full-mix attacks they fell from 0.34 to 0.19 and 0.39 to 0.23, as expected now that guitar and vocal attacks no longer flash.
 - Finer terrain, on a numpy model of the band energies rather than the Swift field: correlation of terrain rises with drum hits went from 0.13 to 0.17 (640 Hz–4.5 kHz) and 0.16 to 0.18 (160–640 Hz).
 - Output precision (same day): the composite now writes 16-bit float with an explicit sRGB encode, so the look is unchanged (mean level 0.155 against 0.153 on the old 8-bit frame) but dark gradients keep 10-bit steps. `visualize ... out.mov` writes a ProRes 422 HQ master with 24-bit PCM audio (St. Stephen: 24 GB, 7 min); `.mp4` still writes HEVC, now Main10. Delivery clips are encoded once from the master (x264 CRF 12, slower preset): the 51 s X clip is 101 Mbit/s and measures 47.0 dB PSNR (luma) and SSIM 0.9935 against the master.
+
+## 1970-11-06 Capitol Theatre, Port Chester NY: jam > Not Fade Away > Goin' Down the Road > Not Fade Away > Caution (2026-12-22)
+- Source: archive.org `gd1970-11-06.aud.weinberg.moore-berger.119818.flac16`, tracks 3-6, joined without gaps. Marty Weinberg's audience reel (AKG D190E, Uher 4000L), Jerry Moore's copy, transferred by Rob Berger. No known soundboard. Credit all three. Non-commercial only.
+- Chosen over the Lee/Tamarkin composite (17183) of the same show: that one has its 130-260 Hz hump at +16 to +20 dB against 300-1200 Hz, Weinberg +8 to +9.
+- Speed: spectral peaks sit 19.5 cents sharp of A440 (tracks 3-6 read +20, +13, +15, +23). Corrected by a constant 19.5. This assumes the band tuned to A440.
+- Treble: 2.5-8 kHz is 10-17 dB down, but each band still moves 20-24 dB between its quietest and loudest moments, so it is music and not hiss. Lifted with a linear-phase curve before separation. On one minute of Goin' Down the Road that raised the drum stem from -28.3 to -18.1 dB against the instrumental.
+- The denoise model removes nothing here (noise stem about -70 dB), so the stage is skipped.
+- Made on Linux: `shows/1970-11-06/` ports `mix`, `bass` and `master` to Python. The limiter is a 5 ms look-ahead limiter, not Apple's, and loudness is pyloudnorm, not MusicUnderstanding. No tracked bass line.
+- Stems sum back to the prepared source at -161 dB. Master: -16.01 LUFS, -1.10 dBTP, 0.90 dB most limiting in any 400 ms block. The three gates hold (`proof/Revival/Weinberg.lean`).
+- EQ and stem levels are first guesses, not yet judged by ear.
