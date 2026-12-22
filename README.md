@@ -6,6 +6,8 @@ I restored an audience tape of the Grateful Dead's late-show Dark Star medley fr
 
 Dark Star > Attics of My Life > Dark Star > Sugar Magnolia > Dark Star > St. Stephen > China Cat Sunflower > I Know You Rider
 
+**Also in progress:** 6 November 1970, Capitol Theatre: jam > Not Fade Away > Goin' Down the Road > Not Fade Away > Caution, from Marty Weinberg's audience tape. See [NOTES.md](NOTES.md) and `shows/1970-11-06/run.sh`.
+
 ## Credits and source
 
 - Recording: Ken and Judy Lee, audience cassette (Sony TC-124, Sony dynamic microphones).
