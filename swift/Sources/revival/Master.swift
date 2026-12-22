@@ -27,7 +27,7 @@ package func truePeak(_ channels: [[Float]], taps: Int = 49, factor: Int = 4) ->
     for channel in channels {
         for phase in phases {
             let zeros = [Float](repeating: 0, count: phase.count - 1)
-            let padded: [Float] = zeros + channel + zeros
+            let padded: [Float] = zeros + channel + zeros + [0]
             peak = max(peak, vDSP.maximumMagnitude(vDSP.convolve(padded, withKernel: phase)))
         }
     }
@@ -50,12 +50,14 @@ private final class ChunkCursor: Sendable {
 
 enum MasterError: Error, CustomStringConvertible {
     case noLoudness
+    case silent
     case badFormat(channels: Int)
     case renderFailed(AVAudioEngineManualRenderingStatus)
 
     var description: String {
         switch self {
         case .noLoudness: "MusicUnderstanding returned no loudness result"
+        case .silent: "the input is silent, so it has no loudness to match"
         case .badFormat(let channels): "no standard audio format for \(channels) channels"
         case .renderFailed(let status): "limiter render stopped with status \(status.rawValue)"
         }
@@ -146,11 +148,16 @@ func peakLimit(_ audio: Audio, gainDB: Double) throws -> Audio {
 
 func master(_ input: Audio, targetLUFS: Double, peakDBTP: Double) async throws -> (audio: Audio, preGainDB: Double) {
     let before = try await measureLoudness(input)
+    guard before.integrated.isFinite else { throw MasterError.silent }
     let preGain = targetLUFS - before.integrated + 1
     let limited = try peakLimit(input, gainDB: preGain)
     let after = try await measureLoudness(limited)
     let scale = Float(min(pow(10, (targetLUFS - after.integrated) / 20), pow(10, (peakDBTP - after.truePeak) / 20)))
     return (Audio(channels: limited.channels.map { vDSP.multiply(scale, $0) }, rate: input.rate), preGain)
+}
+
+func fullMinutes(seconds: Double) -> [Double] {
+    (0..<Int(max(0, seconds) / 60)).map { Double($0) * 60 }
 }
 
 func runMaster(args: [String]) async throws {
@@ -163,7 +170,7 @@ func runMaster(args: [String]) async throws {
         try readAudio(URL(fileURLWithPath: args[0])), targetLUFS: target, peakDBTP: peak)
     try writeAudio(output, to: URL(fileURLWithPath: args[1]))
     let result = try await measureLoudness(output)
-    let minutes = stride(from: 0.0, to: Double(output.frameCount) / output.rate - 60, by: 60).map {
+    let minutes = fullMinutes(seconds: Double(output.frameCount) / output.rate).map {
         String(format: "%.0f", result.integrated(from: $0, to: $0 + 60))
     }
     print(

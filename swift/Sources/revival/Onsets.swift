@@ -10,7 +10,7 @@ func detectOnsets(_ audio: Audio, lowHz: Double = 30, highHz: Double = 9000, min
     let stft = STFT(log2n: 10, hopDivisor: 8)
     let binHz = stft.binHz(rate: audio.rate)
     let lo = Int(lowHz / binHz)
-    let hi = Int(highHz / binHz)
+    let hi = min(stft.half, Int(highHz / binHz))
     var flux = [Float]()
     var times = [Double]()
     var previous: [Float]?
@@ -25,31 +25,8 @@ func detectOnsets(_ audio: Audio, lowHz: Double = 30, highHz: Double = 9000, min
         previous = magnitude
         times.append(stft.frameCenterSeconds(frame, rate: audio.rate))
     }
-    let hopSeconds = stft.hopSeconds(rate: audio.rate)
-    let radius = Int(0.25 / hopSeconds)
-    var baseline = [Float](repeating: 0, count: flux.count)
-    for i in flux.indices {
-        var window = Array(flux[max(0, i - radius)...min(flux.count - 1, i + radius)])
-        vDSP.sort(&window, sortOrder: .ascending)
-        baseline[i] = window[window.count / 2]
-    }
-    let excess = vDSP.threshold(vDSP.subtract(flux, baseline), to: 0, with: .zeroFill)
-    let scale = max(percentile(excess, 0.995), 1e-6)
-    let floor = percentile(excess, 0.9)
-    let reach = max(1, Int(0.03 / hopSeconds))
-    var onsets = [Onset]()
-    for i in reach..<(excess.count - reach) where excess[i] > floor {
-        guard excess[i] == vDSP.maximum(excess[(i - reach)...(i + reach)]) else { continue }
-        let strength = min(1, Float(pow(Double(excess[i] / scale), 0.7)))
-        guard strength > 0.15 else { continue }
-        let time = times[i] + 0.008
-        if let last = onsets.last, time - last.time < minimumGap {
-            if strength > last.strength { onsets[onsets.count - 1] = Onset(time: time, strength: strength) }
-            continue
-        }
-        onsets.append(Onset(time: time, strength: strength))
-    }
-    return onsets
+    return pickPeaks(
+        flux, times: times, hopSeconds: stft.hopSeconds(rate: audio.rate), minimumGap: minimumGap, offset: 0.008)
 }
 
 struct DrumBand {
@@ -163,27 +140,26 @@ func detectDrumOnsets(_ drums: Audio, offset: Double = 0.0048, minimumGap: Doubl
     return spaced
 }
 
-func drumActivity(_ drums: Audio, at times: [Double], window: Double = 0.4) -> [Float] {
+func drumLevels(_ drums: Audio, at times: [Double], window: Double = 0.4) -> [Float] {
     let mono = drums.mono
     let half = Int(window / 2 * drums.rate)
-    let levels = times.map { t -> Float in
+    return times.map { t in
         let center = Int(t * drums.rate)
         let lo = max(0, center - half)
         let hi = min(mono.count, center + half)
         guard hi > lo else { return -120 }
         return 20 * log10(max(vDSP.rootMeanSquare(mono[lo..<hi]), 1e-7))
     }
-    let reference = percentile(levels, 0.95)
-    return levels.map { $0 - reference }
 }
 
 func detectShowOnsets(mix: Audio, drums: Audio, drumsOffset: Double) -> [Onset] {
     let fromDrums = detectDrumOnsets(drums).map { Onset(time: $0.time - drumsOffset, strength: $0.strength) }
     let fromMix = detectOnsets(mix)
-    let drumLevel = drumActivity(drums, at: fromDrums.map { $0.time + drumsOffset })
-    let mixLevel = drumActivity(drums, at: fromMix.map { $0.time + drumsOffset })
-    var result = zip(fromDrums, drumLevel).filter { $1 > -24 }.map(\.0)
-    result += zip(fromMix, mixLevel).filter { $1 <= -24 }.map { Onset(time: $0.0.time, strength: $0.0.strength * 0.6) }
+    let atDrums = drumLevels(drums, at: fromDrums.map { $0.time + drumsOffset })
+    let atMix = drumLevels(drums, at: fromMix.map { $0.time + drumsOffset })
+    let quiet = atDrums.isEmpty ? Float.infinity : percentile(atDrums, 0.95) - 24
+    var result = zip(fromDrums, atDrums).filter { $1 > quiet }.map(\.0)
+    result += zip(fromMix, atMix).filter { $1 <= quiet }.map { Onset(time: $0.0.time, strength: $0.0.strength * 0.6) }
     result.sort { $0.time < $1.time }
     return result.filter { $0.time >= 0 }
 }
@@ -193,7 +169,9 @@ func runOnsets(args all: [String]) throws {
     let drumsPath = takeOption("--drums", from: &args)
     let drumsOffset = try takeOption("--offset", from: &args).map(number) ?? 0
     let mode = takeOption("--mode", from: &args) ?? (drumsPath == nil ? "mix" : "show")
-    guard args.count >= 2 else {
+    let gap = try takeOption("--gap", from: &args).map(number) ?? 0.09
+    let gate = try takeOption("--gate", from: &args).map(number) ?? 0.1
+    guard args.count >= 2, ["mix", "drums", "show"].contains(mode) else {
         throw CommandError.usage(
             "revival onsets <audio> <out.csv> [--drums drums.wav --offset s] [--mode mix|drums|show] [--gap s] [--gate f]"
         )
@@ -202,14 +180,12 @@ func runOnsets(args all: [String]) throws {
     let onsets: [Onset]
     switch mode {
     case "drums":
-        onsets = detectDrumOnsets(
-            audio, minimumGap: try takeOption("--gap", from: &args).map(number) ?? 0.09,
-            gate: Float(try takeOption("--gate", from: &args).map(number) ?? 0.1))
+        onsets = detectDrumOnsets(audio, minimumGap: gap, gate: Float(gate))
     case "show":
         guard let drumsPath else { throw CommandError.usage("--mode show needs --drums") }
         onsets = detectShowOnsets(
             mix: audio, drums: try readAudio(URL(fileURLWithPath: drumsPath)), drumsOffset: drumsOffset)
-    default: onsets = detectOnsets(audio)
+    default: onsets = detectOnsets(audio, minimumGap: gap)
     }
     try (["seconds,strength"] + onsets.map { String(format: "%.4f,%.3f", $0.time, $0.strength) }).joined(
         separator: "\n"

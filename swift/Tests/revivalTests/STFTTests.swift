@@ -56,6 +56,19 @@ struct AlignmentTests {
     }
 }
 
+struct CombineTests {
+    @Test(arguments: [44100, 44100 + 900])
+    func `a lone reference comes back whole`(count: Int) {
+        var generator = SeededGenerator(seed: 17)
+        let x = (0..<count).map { _ in Float.random(in: -0.5...0.5, using: &generator) }
+        let reference = Channel(tape: 0, samples: x, mask: [Bool](repeating: true, count: count))
+        let out = coherentCombine(channels: [reference], refIndex: 0, rate: rate, tau: 0.25, floorDB: -18).direct
+        #expect(out.count == count)
+        let tail = 2048..<count
+        #expect(vDSP.maximumMagnitude(vDSP.subtract(Array(out[tail]), Array(x[tail]))) < 1e-3)
+    }
+}
+
 struct MixSpecTests {
     @Test func `decodes the bold spec format`() throws {
         let json =

@@ -25,14 +25,30 @@ enum AudioError: Error, CustomStringConvertible {
     case cannotAllocate(frames: AVAudioFrameCount)
     case notFloat(URL)
     case conversionFailed(URL)
+    case formatMismatch(String, expected: String, found: String)
 
     var description: String {
         switch self {
         case .cannotAllocate(let frames): "cannot allocate an audio buffer of \(frames) frames"
         case .notFloat(let url): "\(url.lastPathComponent) did not decode to float samples"
         case .conversionFailed(let url): "sample-rate conversion failed for \(url.lastPathComponent)"
+        case .formatMismatch(let name, let expected, let found): "\(name) is \(found), expected \(expected)"
         }
     }
+}
+
+func requireRate(_ rate: Double, of audio: Audio, _ path: String) throws(AudioError) {
+    guard audio.rate == rate else {
+        throw .formatMismatch(path, expected: "\(rate) Hz", found: "\(audio.rate) Hz")
+    }
+}
+
+func excerpt(_ x: [Float], from start: Int, count: Int) -> [Float] {
+    let lo = min(max(0, start), x.count)
+    let hi = min(max(lo, start + count), x.count)
+    let lead = min(count, max(0, -start))
+    let body = [Float](repeating: 0, count: lead) + x[lo..<hi]
+    return zeroPadded(body, to: count)
 }
 
 func makeBuffer(_ format: AVAudioFormat, frames: AVAudioFrameCount) throws(AudioError) -> AVAudioPCMBuffer {

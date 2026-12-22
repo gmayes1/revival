@@ -165,6 +165,10 @@ func frameLevels(_ mono: [Float], rate: Double, startSeconds: Double, rows: Int,
     }
 }
 
+func powerLevels(_ energy: [Float]) -> [Float] {
+    vDSP.powerToDecibels(vDSP.add(1e-12, energy), zeroReference: 1)
+}
+
 func percentile(_ values: [Float], _ fraction: Double) -> Float {
     var sorted = values
     vDSP.sort(&sorted, sortOrder: .ascending)
@@ -205,7 +209,7 @@ func buildSoundField(directory: URL, startSeconds: Double, rows: Int, fps: Doubl
     let analysis = MultiResolution(bands: bands, lowHz: lowHz, highHz: highHz, rate: mix.rate)
     let mixMono = monoMix(mix.channels)
     let mixEnergy = analysis.energies(mixMono, startSeconds: startSeconds, rows: rows, fps: fps)
-    let mixLevels = vDSP.amplitudeToDecibels(vDSP.add(1e-12, mixEnergy), zeroReference: 1)
+    let mixLevels = powerLevels(mixEnergy)
     let floor = percentile(mixLevels, 0.15)
     let top = percentile(mixLevels, 0.998)
     func shape(_ levels: [Float]) -> [Float] {
@@ -218,8 +222,7 @@ func buildSoundField(directory: URL, startSeconds: Double, rows: Int, fps: Doubl
     let originalMono = monoMix(original.channels)
     let originalEnergy = analysis.energies(originalMono, startSeconds: startSeconds, rows: rows, fps: fps)
     let gain = sqrt(vDSP.sum(mixEnergy) / vDSP.sum(originalEnergy))
-    let beforeLevels = vDSP.amplitudeToDecibels(
-        vDSP.add(1e-12, vDSP.multiply(gain * gain, originalEnergy)), zeroReference: 1)
+    let beforeLevels = powerLevels(vDSP.multiply(gain * gain, originalEnergy))
     let before = smoothField(shape(beforeLevels), rows: rows, bands: bands)
     var stemLevels = [[Float]]()
     var layers = [SIMD2<Float>]()
@@ -234,12 +237,9 @@ func buildSoundField(directory: URL, startSeconds: Double, rows: Int, fps: Doubl
         let mono = monoMix(audio.channels)
         stemLevels.append(frameLevels(mono, rate: audio.rate, startSeconds: startSeconds, rows: rows, fps: fps))
         let energy = analysis.energies(mono, startSeconds: startSeconds, rows: rows, fps: fps)
-        let tapeLayer = smoothField(
-            shape(vDSP.amplitudeToDecibels(vDSP.add(1e-12, energy), zeroReference: 1)), rows: rows, bands: bands)
+        let tapeLayer = smoothField(shape(powerLevels(energy)), rows: rows, bands: bands)
         let remixLayer = smoothField(
-            shape(
-                vDSP.amplitudeToDecibels(
-                    vDSP.add(1e-12, vDSP.multiply(Float(pow(10, Double(stem.gainDB) / 10)), energy)), zeroReference: 1)),
+            shape(powerLevels(vDSP.multiply(Float(pow(10, Double(stem.gainDB) / 10)), energy))),
             rows: rows, bands: bands)
         layers.append(contentsOf: zip(tapeLayer, remixLayer).map { SIMD2($0, $1) })
         let share = vDSP.square(vDSP.multiply(Float(pow(10, Double(stem.gainDB) / 10)), energy))

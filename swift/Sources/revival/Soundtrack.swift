@@ -11,7 +11,8 @@ struct SoundtrackReport {
 }
 
 func alignmentLag(_ reference: [Float], _ candidate: [Float], rate: Double, maxLag: Int = 400) -> Int {
-    let window = Int(4 * rate)
+    let window = min(Int(4 * rate), min(reference.count, candidate.count) - 2 * maxLag)
+    guard window > 0 else { return 0 }
     let starts = [0.15, 0.5, 0.85].map {
         Int(Double(min(reference.count, candidate.count) - window - 2 * maxLag) * $0) + maxLag
     }
@@ -34,14 +35,15 @@ func buildSoundtrack(
     let restored = try readAudio(restoredURL, duration: seconds)
     let rate = restored.rate
     let margin = 0.05
-    let wide = try readAudio(tapeURL, start: startSeconds - margin, duration: seconds + 2 * margin)
+    let lead = min(margin, max(0, startSeconds))
+    let wide = try readAudio(tapeURL, start: startSeconds - lead, duration: seconds + lead + margin)
     guard wide.rate == rate, wide.channels.count == restored.channels.count else {
         throw RenderError.setup("tape format differs from the restored clip")
     }
-    let pad = Int((margin * rate).rounded())
+    let pad = Int((lead * rate).rounded())
     let lag = alignmentLag(restored.mono, Array(wide.mono[pad...]), rate: rate)
     let n = restored.frameCount
-    let tapeRaw = Audio(channels: wide.channels.map { Array($0[(pad - lag)..<(pad - lag + n)]) }, rate: rate)
+    let tapeRaw = Audio(channels: wide.channels.map { excerpt($0, from: pad - lag, count: n) }, rate: rate)
 
     let restoredLoudness = try await measureLoudness(restored).integrated
     let tapeLoudness = try await measureLoudness(tapeRaw).integrated

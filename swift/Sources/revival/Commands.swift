@@ -43,7 +43,7 @@ let commandSummary = """
     revival master <in> <out.flac|out.wav> [targetLUFS] [truePeakDBTP]
     revival rhythm <audio>
     revival syncreport <audio.wav> <out.csv> [seconds]
-    revival onsets <audio> <out.csv>
+    revival onsets <audio> <out.csv> [--drums drums.wav --offset s] [--mode mix|drums|show] [--gap s] [--gate f]
     revival key <audio> <harmonicStem> <stemOffsetSeconds> [bassTrack.csv bassOffsetSeconds]
     revival visualize <stemsDir> <startSeconds> <seconds> <out.mp4|out.png> <audio.wav> [stillSeconds]
     """

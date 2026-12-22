@@ -51,6 +51,7 @@ struct ShowPlan {
             if let last = picks.last, section - last < 8 { continue }
             picks.append(section)
         }
+        if picks.isEmpty { picks = [nearestPhrase(0, seconds, edge: 4.5) ?? seconds / 3] }
         if let first = picks.first, first > 16, let phrase = nearestPhrase(0, first, edge: 5) {
             picks.insert(phrase, at: 0)
         }
@@ -82,9 +83,9 @@ struct ShowPlan {
             ?? 0
         let stretch = stretches[chosen]
         let barsAfter = bars.filter { $0 > stretch.start + 1 }
-        explodeStart = barsAfter.first ?? stretch.start + 2.7
-        gainStart = barsAfter.dropFirst().first ?? explodeStart + 2.6
         collapseEnd = min(stretch.end, seconds) - 0.15
+        explodeStart = min(barsAfter.first ?? stretch.start + 2.7, max(stretch.start, collapseEnd - 2.8))
+        gainStart = barsAfter.dropFirst().first ?? explodeStart + 2.6
 
         let blockedFrom = Float(explodeStart) - 0.6
         let blockedTo = Float(collapseEnd) + 0.6
@@ -104,6 +105,10 @@ struct ShowPlan {
             guard end - start >= 4 else { return nil }
             return PanelWindow(panel: w.panel, start: start - 0.3, end: end - 0.3)
         }
+    }
+
+    func cameraAnchors(seconds: Double) -> [(Double, Double)] {
+        [(0, 0), (43.29, explodeStart), (50.93, collapseEnd), (120, seconds)]
     }
 
     func describe() -> String {

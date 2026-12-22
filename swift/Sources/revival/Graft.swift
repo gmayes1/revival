@@ -148,6 +148,8 @@ func runAlign(args: [String]) throws {
     let ref = try readAudio(URL(fileURLWithPath: args[0]), start: try number(args[1]), duration: try number(args[2]))
     let src = try readAudio(URL(fileURLWithPath: args[3]))
     let rate = ref.rate
+    try requireRate(rate, of: src, args[3])
+    guard Double(ref.frameCount) / rate > 10.5 else { throw CommandError.usage("align needs at least 11 seconds") }
     let refMono = ref.mono
     let srcMono = src.mono
     let (offset, ratio, score) = locate(ref: refMono, src: srcMono, rate: rate, ratioRange: 0.996...1.004)
@@ -281,6 +283,11 @@ func runSplice(args: [String]) throws {
     let cooper = try readAudio(URL(fileURLWithPath: args[1]))
     let coverage = try readAudio(URL(fileURLWithPath: args[2])).channels[0]
     let rate = lee.rate
+    try requireRate(rate, of: cooper, args[1])
+    guard cooper.channels.count == lee.channels.count, !coverage.isEmpty else {
+        throw AudioError.formatMismatch(
+            args[1], expected: "\(lee.channels.count) channels", found: "\(cooper.channels.count) channels")
+    }
     let stft = STFT(log2n: 12, hopDivisor: 4)
     let band = SpliceBand()
     let binHz = stft.binHz(rate: rate)
@@ -314,7 +321,10 @@ func runSplice(args: [String]) throws {
         let ratio = (leeSum[hi] - leeSum[lo]) / max(cooperSum[hi] - cooperSum[lo], 1e-12)
         return Float(sqrt(min(max(ratio, 1e-3), 1e3)))
     }
-    let coveredDB = gains.indices.filter { coverage[min(count - 1, max(0, $0 * stft.hop - stft.n / 2))] > 0.5 }.map {
+    func cover(at frame: Int) -> Float {
+        coverage[min(count - 1, coverage.count - 1, max(0, frame * stft.hop - stft.n / 2))]
+    }
+    let coveredDB = gains.indices.filter { cover(at: $0) > 0.5 }.map {
         20 * log10(gains[$0])
     }.sorted()
     let centre = coveredDB.isEmpty ? 0 : coveredDB[coveredDB.count / 2]
@@ -322,8 +332,7 @@ func runSplice(args: [String]) throws {
     printError(String(format: "seam gain held within %.1f dB of the clip median %.1f dB", 6.0, centre))
     let processed = stft.process(leeChannels + cooperChannels) { frame, spectra in
         let c = leeChannels.count
-        let sample = min(count - 1, max(0, frame * stft.hop - stft.n / 2))
-        let cover = coverage[min(sample, coverage.count - 1)]
+        let cover = cover(at: frame)
         let g = gains[frame] * cover
         let leeWeight = vDSP.add(
             vDSP.multiply(1 - cover, [Float](repeating: 1, count: bins)), vDSP.multiply(cover, keep))
@@ -360,6 +369,11 @@ func runMatchHighs(args: [String]) throws {
     let lee = try readAudio(URL(fileURLWithPath: args[0]))
     let target = try readAudio(URL(fileURLWithPath: args[1]))
     let rate = lee.rate
+    try requireRate(rate, of: target, args[1])
+    guard target.channels.count == lee.channels.count else {
+        throw AudioError.formatMismatch(
+            args[1], expected: "\(lee.channels.count) channels", found: "\(target.channels.count) channels")
+    }
     let stft = STFT(log2n: 12, hopDivisor: 4)
     let bins = stft.half + 1
     let binHz = stft.binHz(rate: rate)

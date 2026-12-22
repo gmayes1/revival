@@ -5,3 +5,5 @@ import Revival.Cooper
 import Revival.Theory
 import Revival.Key
 import Revival.Phrase
+import Revival.Plan
+import Revival.Level

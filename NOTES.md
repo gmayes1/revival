@@ -100,3 +100,9 @@ Onsets:
 - End to end on the delivered St. Stephen file, brightness rises against drum-stem attacks went from 0.23 to 0.29 at the line and 0.29 to 0.36 for the whole frame (lag 0; the whole frame peaks at 0.38 one frame later). Against full-mix attacks they fell from 0.34 to 0.19 and 0.39 to 0.23, as expected now that guitar and vocal attacks no longer flash.
 - Finer terrain, on a numpy model of the band energies rather than the Swift field: correlation of terrain rises with drum hits went from 0.13 to 0.17 (640 Hz–4.5 kHz) and 0.16 to 0.18 (160–640 Hz).
 - Output precision (same day): the composite now writes 16-bit float with an explicit sRGB encode, so the look is unchanged (mean level 0.155 against 0.153 on the old 8-bit frame) but dark gradients keep 10-bit steps. `visualize ... out.mov` writes a ProRes 422 HQ master with 24-bit PCM audio (St. Stephen: 24 GB, 7 min); `.mp4` still writes HEVC, now Main10. Delivery clips are encoded once from the master (x264 CRF 12, slower preset): the 51 s X clip is 101 Mbit/s and measures 47.0 dB PSNR (luma) and SSIM 0.9935 against the master.
+
+## Bug pass (2026-12-22)
+
+- The "What changed, band by band" panel and the spectrum panel applied the amplitude formula (20·log10) to band powers, so every dB readout was twice the real change. Videos rendered before this date show doubled numbers. The terrain is scaled by percentiles, so its look is unchanged. The rule is proved in proof/Revival/Level.lean.
+- Songs with no usable section boundary crashed the planner. They now get one restoration on a phrase start, or a third of the way in. proof/Revival/Plan.lean proves that a restoration always exists and that the camera anchors stay in order.
+- `scripts_fullshow.sh` could not resume after the vocals stage. The new version was interrupted at 41 points with stand-in separators and finished on the next run each time.
