@@ -132,7 +132,7 @@ package func locate(ref: [Float], src: [Float], rate: Double, ratioRange: Closed
     }
     let coarse = scan(stride(from: ratioRange.lowerBound, through: ratioRange.upperBound, by: 0.0005))
     let fine = scan(stride(from: coarse.ratio - 0.0005, through: coarse.ratio + 0.0005, by: 0.00005))
-    return (fine.offset * rate / 100, fine.ratio, fine.score)
+    return (fine.offset * Double(Int(rate / 100)), fine.ratio, fine.score)
 }
 
 struct DelayTrack {
@@ -405,11 +405,12 @@ package func coherentCombine(channels: [Channel], refIndex: Int, rate: Double, t
         vDSP.add(previous, vDSP.divide(vDSP.multiply(outRe, hann), size), result: &out[start..<start + n])
     }
 
+    let padded = channels.map { zeroPadded($0.samples, to: count + n) }
     var start = 0
-    while start + n <= count {
-        let active = channels.map { $0.mask[start + n / 2] }
+    while start < count {
+        let active = channels.map { $0.mask[min(start + n / 2, count - 1)] }
         for c in 0..<m {
-            fft.forward(vDSP.multiply(hann, channels[c].samples[start..<start + n]), zero, re: &xr[c], im: &xi[c])
+            fft.forward(vDSP.multiply(hann, padded[c][start..<start + n]), zero, re: &xr[c], im: &xi[c])
         }
         spectra.update(xr, xi, alpha: alpha)
         var coherent: [Int: [Float]] = [:]
@@ -542,6 +543,7 @@ func runMatrix(args: [String]) throws {
         let tape = index + 1
         let name = url.lastPathComponent
         let src = try readAudio(url)
+        try requireRate(rate, of: src, name)
         let srcMono = src.mono
         let (offset, ratio, score) = locate(ref: refMono, src: srcMono, rate: rate)
         printError(String(format: "%@: located %.2f s, ratio %.5f, score %.1f", name, offset / rate, ratio, score))
@@ -578,7 +580,9 @@ func runMatrix(args: [String]) throws {
     let (direct, residual, snr) = coherentCombine(
         channels: channels, refIndex: 0, rate: rate, tau: tau, floorDB: floorDB)
     try writeAudio(Audio(channels: [direct, direct], rate: rate), to: outDir.appending(path: "direct.wav"))
-    try writeAudio(Audio(channels: Array(residual.prefix(2)), rate: rate), to: outDir.appending(path: "room.wav"))
+    try writeAudio(
+        Audio(channels: Array(residual.prefix(min(2, ref.channels.count))), rate: rate),
+        to: outDir.appending(path: "room.wav"))
     let binHz = rate / 4096
     let bands = [(60.0, 250.0), (250, 1000), (1000, 2500), (2500, 4500), (4500, 8000), (8000, 16000)].map { lo, hi in
         String(format: " %.0f-%.0f:%.1f", lo, hi, 10 * log10(vDSP.mean(snr[Int(lo / binHz)..<Int(hi / binHz)]) + 1e-9))

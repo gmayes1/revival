@@ -11,13 +11,23 @@ struct MusicTimeline: Sendable, Codable {
     let drums: [ClosedRange<Double>]
 }
 
+func isCurrent(_ cache: URL, for source: URL) -> Bool {
+    func modified(_ url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    }
+    guard let cached = modified(cache), let written = modified(source) else { return false }
+    return cached >= written
+}
+
 func analyzeTimeline(_ url: URL) async throws -> MusicTimeline {
     let cache = URL(fileURLWithPath: url.path + ".timeline.json")
-    if let data = try? Data(contentsOf: cache) {
-        return try JSONDecoder().decode(MusicTimeline.self, from: data)
+    if isCurrent(cache, for: url), let data = try? Data(contentsOf: cache),
+        let timeline = try? JSONDecoder().decode(MusicTimeline.self, from: data)
+    {
+        return timeline
     }
     let timeline = try await analyzeTimelineFresh(url)
-    try JSONEncoder().encode(timeline).write(to: cache)
+    try JSONEncoder().encode(timeline).write(to: cache, options: .atomic)
     return timeline
 }
 

@@ -128,9 +128,7 @@ func runVisualize(args all: [String]) async throws {
     let tapeStarts = plan.tapeStarts
     let path = keepingPlayheadInView(
         snapped(
-            retimed(
-                flightPath, anchors: [(0, 0), (43.29, plan.explodeStart), (50.93, plan.collapseEnd), (120, seconds)]),
-            to: bars))
+            retimed(flightPath, anchors: plan.cameraAnchors(seconds: seconds)), to: bars))
     let waves = RestorationWave(hits: hits, tapeStarts: tapeStarts, fps: fps, behindRows: behindFrames)
     let track = waves.track(frames: frames + 2, nowRow: behindFrames)
     let dot = "\u{25CF} "

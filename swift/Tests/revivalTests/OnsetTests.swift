@@ -28,6 +28,27 @@ struct OnsetTests {
         }
     }
 
+    @Test func `silent drums hand the whole show to the mix`() {
+        let mix = hits(stride(from: 0.5, to: 11.5, by: 0.5).map { $0 }, noise: 0.002, seed: 5)
+        let silent = Audio(channels: [[Float](repeating: 0, count: mix.frameCount)], rate: rate)
+        let found = detectShowOnsets(mix: mix, drums: silent, drumsOffset: 0)
+        #expect(found.count == detectOnsets(mix).count)
+        #expect(found.count >= 20)
+    }
+
+    @Test func `mix onsets fill in where the drums drop out`() {
+        let early = stride(from: 0.5, to: 2, by: 0.5).map { $0 }
+        let mix = hits(stride(from: 0.5, to: 11.5, by: 0.5).map { $0 }, noise: 0.002, seed: 6)
+        let found = detectShowOnsets(mix: mix, drums: hits(early, noise: 0.0001, seed: 7), drumsOffset: 0)
+        #expect(found.count { $0.time > 3 } >= 15)
+    }
+
+    @Test func `very short audio has no onsets`() {
+        let blip = Audio(channels: [[Float](repeating: 0.1, count: 64)], rate: rate)
+        #expect(detectOnsets(blip).isEmpty)
+        #expect(detectDrumOnsets(blip).isEmpty)
+    }
+
     @Test func `multi-resolution bands keep each band's average energy`() {
         var generator = SeededGenerator(seed: 4)
         let noise = (0..<Int(rate * 4)).map { _ in Float.random(in: -0.5...0.5, using: &generator) }

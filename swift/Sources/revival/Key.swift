@@ -11,8 +11,8 @@ func pitchClass(hz: Double) -> Int {
 
 func chroma(_ audio: Audio, start: Double, duration: Double, lowHz: Double = 60, highHz: Double = 2500) -> [Double] {
     let stft = STFT(log2n: 14, hopDivisor: 4)
-    let from = Int(start * audio.rate)
-    let count = min(audio.frameCount - from, Int(duration * audio.rate))
+    let from = min(audio.frameCount, max(0, Int(start * audio.rate)))
+    let count = min(audio.frameCount - from, max(0, Int(duration * audio.rate)))
     let mono = Array(audio.mono[from..<(from + count)])
     let binHz = stft.binHz(rate: audio.rate)
     let lo = Int(lowHz / binHz)
@@ -40,7 +40,7 @@ func bassHistogram(_ url: URL, from start: Double, to end: Double) throws -> [Do
 }
 
 func runKey(args: [String]) async throws {
-    guard args.count >= 3 else {
+    guard args.count == 3 || args.count >= 5 else {
         throw CommandError.usage(
             "revival key <audio> <harmonicStem> <stemOffsetSeconds> [bassTrack.csv bassOffsetSeconds]")
     }

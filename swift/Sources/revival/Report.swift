@@ -13,9 +13,7 @@ func runSyncReport(args all: [String]) async throws {
     let plan = ShowPlan(timeline: timeline, seconds: seconds)
     let path = keepingPlayheadInView(
         snapped(
-            retimed(
-                flightPath, anchors: [(0, 0), (43.29, plan.explodeStart), (50.93, plan.collapseEnd), (120, seconds)]),
-            to: timeline.bars))
+            retimed(flightPath, anchors: plan.cameraAnchors(seconds: seconds)), to: timeline.bars))
     let mix = try readAudio(URL(fileURLWithPath: args[0]))
     let onsets =
         try drumsPath.map {

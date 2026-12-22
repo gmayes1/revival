@@ -84,6 +84,10 @@ func renderMix(specURL: URL) throws {
     guard let format = files.first?.processingFormat, let frames = files.map(\.length).max() else {
         throw MixError.noStems
     }
+    for (stem, file) in zip(spec.stems, files) where file.processingFormat.sampleRate != format.sampleRate {
+        throw AudioError.formatMismatch(
+            stem.file, expected: "\(format.sampleRate) Hz", found: "\(file.processingFormat.sampleRate) Hz")
+    }
 
     let engine = AVAudioEngine()
     try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)

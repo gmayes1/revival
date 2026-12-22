@@ -28,6 +28,18 @@ func tuning(samples: [Float], rate: Double, segmentSeconds: Double) -> [TuningSe
     var frameIndex = 0
     var segmentStart = 0
     var offset = 0
+    func closeSegment() {
+        if w > 0 {
+            segments.append(
+                TuningSegment(
+                    start: Double(segmentStart) / rate, cents: atan2(s, c) * 100 / (2 * Double.pi),
+                    confidence: sqrt(c * c + s * s) / w))
+        }
+        c = 0
+        s = 0
+        w = 0
+        segmentStart = offset
+    }
     while offset + n <= samples.count {
         vDSP.multiply(samples[offset..<offset + n], window, result: &windowed)
         fft.forward(windowed, zero, re: &re, im: &im)
@@ -49,19 +61,9 @@ func tuning(samples: [Float], rate: Double, segmentSeconds: Double) -> [TuningSe
         }
         frameIndex += 1
         offset += n
-        if frameIndex % framesPerSegment == 0 {
-            if w > 0 {
-                segments.append(
-                    TuningSegment(
-                        start: Double(segmentStart) / rate, cents: atan2(s, c) * 100 / (2 * Double.pi),
-                        confidence: sqrt(c * c + s * s) / w))
-            }
-            c = 0
-            s = 0
-            w = 0
-            segmentStart = offset
-        }
+        if frameIndex % framesPerSegment == 0 { closeSegment() }
     }
+    if segments.isEmpty || 2 * (frameIndex % framesPerSegment) >= framesPerSegment { closeSegment() }
     return segments
 }
 

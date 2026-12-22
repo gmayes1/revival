@@ -50,4 +50,22 @@ struct MasterTests {
         let fiveKilohertz = (0..<44100).map { Float(sin(step * (Double($0) + 0.5))) }
         #expect((-0.01...0.05).contains(truePeak([fiveKilohertz])))
     }
+
+    @Test func `true peak covers the last sample`() {
+        #expect(abs(truePeak([[Float](repeating: 0, count: 99) + [1]])) < 0.01)
+    }
+
+    @Test func `every full minute is reported`() {
+        #expect(fullMinutes(seconds: 45).isEmpty)
+        #expect(fullMinutes(seconds: 60) == [0])
+        #expect(fullMinutes(seconds: 125) == [0, 60])
+    }
+
+    @Test func `the limiter keeps the audio in time`() throws {
+        let audio = noise(seconds: 1, level: 0.1, seed: 35)
+        let limited = try peakLimit(audio, gainDB: 0)
+        #expect(limited.frameCount == audio.frameCount)
+        #expect(alignmentLag(limited.channels[0], audio.channels[0], rate: rate, maxLag: 4000) == 0)
+        #expect(levelDB(vDSP.subtract(limited.channels[0], audio.channels[0])) < -80)
+    }
 }

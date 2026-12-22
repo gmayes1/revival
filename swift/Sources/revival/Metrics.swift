@@ -6,6 +6,10 @@ func fromDecibels<C: AccelerateBuffer>(_ db: C) -> [Float] where C.Element == Fl
     vForce.exp(vDSP.multiply(Float(log(10.0) / 10), db))
 }
 
+func levelChange(_ after: [Float], _ before: [Float], bands: ClosedRange<Int>) -> Float {
+    10 * log10(vDSP.sum(fromDecibels(Array(after[bands]))) / vDSP.sum(fromDecibels(Array(before[bands]))))
+}
+
 enum MetricPanel {
     case speed
     case spectrum
@@ -175,11 +179,7 @@ final class MetricPanels {
     }
 
     private func change(_ after: [Float], _ before: [Float], _ lo: Double, _ hi: Double) -> Float {
-        let a = bandIndex(lo)
-        let b = bandIndex(hi)
-        let ea = vDSP.sum(fromDecibels(Array(after[a...b])))
-        let eb = vDSP.sum(fromDecibels(Array(before[a...b])))
-        return 10 * log10(ea / eb)
+        levelChange(after, before, bands: bandIndex(lo)...bandIndex(hi))
     }
 
     private func drawSpectrum(row: Int) {
@@ -189,8 +189,8 @@ final class MetricPanels {
         let after = meanLevels(field.afterLevels, row: row, span: Int(field.fps / 2))
         let before = meanLevels(field.beforeLevels, row: row, span: Int(field.fps / 2))
         let plot = CGRect(x: 150, y: 300, width: CGFloat(width) - 230, height: CGFloat(height) - 510)
-        let floorDB = top - 60
-        let ceilingDB = top + 4
+        let floorDB = top - 30
+        let ceilingDB = top + 2
         func point(_ band: Int, _ db: Float) -> CGPoint {
             let x = plot.minX + CGFloat(band) / CGFloat(field.bands - 1) * plot.width
             let v = CGFloat((min(max(db, floorDB), ceilingDB) - floorDB) / (ceilingDB - floorDB))
