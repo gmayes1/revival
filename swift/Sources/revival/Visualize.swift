@@ -152,7 +152,7 @@ func runVisualize(args all: [String]) async throws {
     let panelHeight = 800
     let panels = try MetricPanels(
         field: field, behindRows: behindRows, width: panelWidth, height: panelHeight, windows: plan.panels)
-    let panelX = Float(width - 140 - panelWidth)
+    let panelX = Float(width - 160 - panelWidth)
     let panelY: Float = 150
     let panelRect = SIMD4(
         panelX / Float(width), panelY / Float(height), (panelX + Float(panelWidth)) / Float(width),

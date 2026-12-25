@@ -13,7 +13,7 @@ Layout follows Apple's [Human Interface Guidelines: Layout](https://developer.ap
 ## The frame
 
 - The sound field fills the frame. Titles, the legend, credits and one metric card at a time sit over it.
-- The metric card is 1640 × 800 px, 150 px from the top and 140 px from the trailing edge, with 34 px corners on near-black at 78%. It fades in and out over 0.6 s.
+- The metric card is 1640 × 800 px, 150 px from the top and 160 px from the trailing edge, with 34 px corners on near-black at 78%. It fades in and out over 0.6 s.
 - The Lineage card is a full frame. Its text starts 240 px in and keeps the same margin on the other side.
 - Titles are 92 px. Card headings are 64 px, their subtitles 40 px and Lineage text 38 to 42 px. All of it is the system font.
 
@@ -51,7 +51,3 @@ Follow the Layout page in full. The rules that shape a first version:
 - On the Mac, keep controls and critical information away from the bottom of the window.
 
 Then replace this section with the real design: colors, type, spacing, components and known gaps.
-
-## Known gaps
-
-- The metric card is 140 px from the trailing edge (`swift/Sources/revival/Visualize.swift:155`), inside Apple's 160 px TV margin.
