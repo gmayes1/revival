@@ -8,7 +8,7 @@ description: "A 4K picture of a restored tape: sound as terrain, with a few meas
 
 Revival is a command-line tool, but `revival visualize` draws a 3840 × 2160 film at 60 fps. This file covers that picture.
 
-Layout follows Apple's [Human Interface Guidelines: Layout](https://developer.apple.com/design/human-interface-guidelines/layout), as revised on 9 September 2026. Read this file before changing anything people see. If it and Apple's page disagree, Apple's page wins: fix this file in the same change.
+This file takes Apple's [Human Interface Guidelines: Layout](https://developer.apple.com/design/human-interface-guidelines/layout), as revised on 9 September 2026, and settles what it means for a film watched on a computer or a TV. Read it before changing anything people see. If it and Apple's page disagree, Apple's page wins: fix this file in the same change.
 
 ## The frame
 
@@ -19,35 +19,41 @@ Layout follows Apple's [Human Interface Guidelines: Layout](https://developer.ap
 
 Code: `swift/Sources/revival/Visualize.swift`, `swift/Sources/revival/Metrics.swift` and `swift/Sources/revival/Lineage.swift`.
 
-## Layout rules
+## What leads, and when
 
-Apple's page is about apps. These are its rules that carry over to a film watched on a computer or a TV:
+| Moment | What leads | Rule |
+|---|---|---|
+| Opening, to 9 seconds | The song's title | At top leading, with the band and the date. The field is already moving |
+| After that | The credit, the legend and the instruments' colors | The same corner, quieter. They stay, so people can check a color at any time |
+| Listening to the tape, then the restoration | The sound field | A heading at bottom leading says which one you are hearing. It changes on the same frame as the sound |
+| A measurement | One metric card | At top trailing, over the quieter part of the field. Then it leaves |
+| Lineage card | What was done to the tape | The whole frame, still, long enough to read |
 
-- **Hierarchy:** the sound field leads. Show one card at a time, and take it away when it has been read.
-- **Safe areas:** on a TV, Apple asks for 60 pt at the top and bottom and 80 pt at the sides of a 1920 × 1080 screen. In this frame that is 120 px and 160 px. Keep text inside it.
-- **Grouping:** a label sits next to what it measures. The legend uses the same colors as the field.
-- **Consistency:** titles, cards and credits keep their places for the whole film.
-- **Full bleed:** the field reaches every edge and is never stretched.
-- Numbers are measurements. Don't round or restyle them so that they claim more.
+- **You always know which version you're hearing.** The words, and gray against color, both say so. Color alone doesn't.
+- **One card at a time.** Two would make people choose between reading and listening.
+- **A card never covers the sound it describes.** If the loud part of the field is under it, move the camera, not the card.
+- **Safe area:** Apple asks for 60 pt at the top and bottom and 80 pt at the sides of a 1920 × 1080 TV screen. In this frame that is 120 px and 160 px. All text stays inside. The field runs past it to every edge.
+- **A label sits next to what it measures.** The legend uses the field's own gray and colors.
+- **Numbers are measurements.** Don't round or restyle them so that they claim more.
+- **Everything keeps its place for the whole film,** including across parts, so two films can be cut together.
 
 ## Before you finish
 
 1. Render stills of the title, each metric card and the Lineage card.
 2. Look at them at 1080p from a TV's distance, not only at 4K on a desk.
-3. Try the longest song title.
+3. Try the longest song title, and a passage that is nearly silent.
+4. Mute it. You should still know which version is playing.
 
-## If this gets a window or a screen
+## If this becomes a player
 
-A player or an app for the restored audio would be the likely first case.
+1. The sound field fills the window. The song's title is at top leading.
+2. One control matters: Tape or Restored. It switches without losing your place, and it stays on screen while other controls hide.
+3. Play, the scrubber and volume float over the field on Liquid Glass, near the top or center of a Mac window, never at its bottom edge.
+4. Measurements open in an inspector on the trailing side. In a narrow window they are a sheet.
+5. The Lineage card becomes a page of real text that follows Dynamic Type.
 
-Follow the Layout page in full. The rules that shape a first version:
+Then replace this section with the real screens and their known gaps.
 
-- Start from system structures, such as `NavigationSplitView`, `TabView` or a `Form`.
-- Put the most important thing at the top, on the leading edge.
-- Choose layouts from size classes and available space, never from the device model or orientation.
-- Stay inside the safe areas. Only backgrounds run past them.
-- Use text styles so text follows Dynamic Type, and let rows stack as it grows.
-- Set controls apart from content with Liquid Glass and scroll edge effects, not solid bars.
-- On the Mac, keep controls and critical information away from the bottom of the window.
+## Known gaps
 
-Then replace this section with the real design: colors, type, spacing, components and known gaps.
+- The legend and the credit's second line are 44 px (`swift/Sources/revival/Visualize.swift:94`), and the line under the heading is 42 px. On a TV that is 22 and 21 pt, just under the 23 pt minimum Apple gives for tvOS.
